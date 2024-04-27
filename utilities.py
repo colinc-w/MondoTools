@@ -17,7 +17,7 @@ def add_modifier_with_node_group(obj):
         relative_asset_identifier="geometry_nodes\\smooth_by_angle.blend\\NodeTree\\Smooth by Angle"
     )
     if "Smooth by Angle" in obj.modifiers:
-        obj.modifiers["Smooth by Angle"]["Input_1"] = 1.13446
+        obj.modifiers["Smooth by Angle"]["Input_1"] = 1.13446  # Assuming radians; adjust if needed.
         print("Modifier 'Smooth by Angle' added and configured.")
     else:
         print("Failed to add 'Smooth by Angle' modifier.")

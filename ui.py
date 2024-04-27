@@ -2,40 +2,60 @@ import bpy
 from . import utilities
 
 class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
-    """Remove Sharp Face Attribute and Add Modifiers"""
+    """Operator to remove sharp face attribute and add modifiers with adjustable parameters"""
     bl_idname = "object.remove_sharp_face_attribute_add_modifiers"
     bl_label = "Face Weight Normals"
     bl_options = {'REGISTER', 'UNDO'}
-    
-    @classmethod
-    def poll(cls, context):
-        return context.active_object is not None and context.active_object.type == 'MESH'
-    
+
+    # Properties to adjust the modifiers
+    angle: bpy.props.FloatProperty(
+        name="Angle",
+        description="Angle for smoothing in degrees",
+        default=30.0,
+        min=0.0,
+        max=360.0
+    )
+    weight: bpy.props.IntProperty(
+        name="Weight",
+        description="Weight for Weighted Normal",
+        default=50,
+        min=0,
+        max=100
+    )
+    threshold: bpy.props.FloatProperty(
+        name="Threshold",
+        description="Threshold for Weighted Normal",
+        default=0.01,
+        min=0.0,
+        max=1.0
+    )
+
     def execute(self, context):
-        # Manually push an undo state before making changes
-        bpy.ops.ed.undo_push(message="Start Operation")
+        obj = context.active_object
+        utilities.remove_sharp_face_attribute(obj)
+        if "Smooth by Angle" not in obj.modifiers:
+            utilities.add_modifier_with_node_group(obj)
+        obj.modifiers["Smooth by Angle"]["Input_1"] = self.angle * (3.14159 / 180)  # Convert angle to radians
 
-        utilities.remove_sharp_face_attribute(context.object)
-        utilities.add_modifier_with_node_group(context.object)
-        utilities.add_weighted_normal_modifier(context.object)
-
-        # Optionally, push another state after execution if needed
-        bpy.ops.ed.undo_push(message="Apply Modifiers")
-
+        if "WeightedNormal" not in obj.modifiers:
+            utilities.add_weighted_normal_modifier(obj)
+        mod = obj.modifiers.get("WeightedNormal", None)
+        if mod:
+            mod.weight = self.weight
+            mod.thresh = self.threshold
         return {'FINISHED'}
 
 class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
     """Creates a Panel in the 3D View Tool Shelf"""
-    bl_label = "Mondo Tools"  # This is the title of the panel
-    bl_idname = "VIEW3D_PT_custom"  # Unique identifier for Blender to track
-    bl_space_type = 'VIEW_3D'  # Define the space where the panel is located
-    bl_region_type = 'UI'  # Define the region within the space
-    bl_category = "Mondo"  # Name of the tab under which the panel appears
+    bl_label = "Mondo Tools"
+    bl_idname = "VIEW3D_PT_custom"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Mondo"
 
     def draw(self, context):
         layout = self.layout
-        row = layout.row()
-        row.operator("object.remove_sharp_face_attribute_add_modifiers")
+        layout.operator(RemoveSharpFaceAttributeOperator.bl_idname)
 
 def register():
     bpy.utils.register_class(RemoveSharpFaceAttributeOperator)
@@ -44,3 +64,6 @@ def register():
 def unregister():
     bpy.utils.unregister_class(RemoveSharpFaceAttributeOperator)
     bpy.utils.unregister_class(ATTRIBUTE_PT_custom_panel)
+
+if __name__ == "__main__":
+    register()
