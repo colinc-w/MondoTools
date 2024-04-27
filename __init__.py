@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Mondo Tools",
     "author": "Colin Cody-Waters",
-    "version": (0, 82),
+    "version": (0, 83),
     "blender": (2, 93, 0),
     "location": "View3D > Sidebar > Mondo Tab",
     "description": "Utilities to make your workflow more Mondo",

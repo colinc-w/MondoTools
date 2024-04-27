@@ -11,23 +11,23 @@ class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
     angle: bpy.props.FloatProperty(
         name="Angle",
         description="Angle for smoothing in degrees",
-        default=30.0,
+        default=60.0,
         min=0.0,
         max=360.0
     )
     weight: bpy.props.IntProperty(
         name="Weight",
         description="Weight for Weighted Normal",
-        default=50,
+        default=100,
         min=0,
         max=100
     )
     threshold: bpy.props.FloatProperty(
         name="Threshold",
         description="Threshold for Weighted Normal",
-        default=0.01,
+        default=1.00,
         min=0.0,
-        max=1.0
+        max=10.0
     )
 
     def execute(self, context):
