@@ -1,5 +1,61 @@
 import bpy
 from . import utilities
+from .utilities import calculate_bounds_and_center, set_origin, set_origin_to_selection
+
+class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
+    """Creates a Panel in the 3D View Tool Shelf"""
+    bl_label = "Mondo Tools"
+    bl_idname = "VIEW3D_PT_custom"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Mondo"
+
+    def draw(self, context):
+        layout = self.layout
+        obj = context.object
+        
+        layout.operator(RemoveSharpFaceAttributeOperator.bl_idname, icon='MOD_NORMALEDIT')
+        
+        layout.separator(factor=1.5)
+        
+        if obj and obj.type == 'MESH':
+            bounds_min, bounds_max, center = utilities.calculate_bounds_and_center(obj)
+            
+            layout.label(text="Set Object Origin:", icon='OBJECT_ORIGIN')
+            
+            col = layout.column(align=True)
+            
+            # Top row
+            row = col.row(align=True)
+            row.operator("object.set_origin", text="Max XZ").location = (bounds_max[0], obj.location.y, bounds_max[2])  
+            row.operator("object.set_origin", text="Max Z").location = (center[0], obj.location.y, bounds_max[2])  # Centered on X
+            row.operator("object.set_origin", text="Min XZ").location = (bounds_min[0], obj.location.y, bounds_max[2]) 
+            
+            # Middle row
+            row = col.row(align=True)
+            row.operator("object.set_origin", text="Max X").location = (bounds_max[0], obj.location.y, center[2])  # Centered on Z
+            row.operator("object.set_origin", text="Center").location = center
+            row.operator("object.set_origin", text="Min X").location = (bounds_min[0], obj.location.y, center[2])  # Centered on Z
+            
+            # Bottom row
+            row = col.row(align=True)
+            row.operator("object.set_origin", text="Max X-Z").location = (bounds_max[0], obj.location.y, bounds_min[2])  # Already X-Z
+            row.operator("object.set_origin", text="Min Z").location = (center[0], obj.location.y, bounds_min[2])  # Centered on X
+            row.operator("object.set_origin", text="Min X-Z").location = (bounds_min[0], obj.location.y, bounds_min[2])  # Already X-Z
+            
+            # Separate Y-axis controls
+            col.separator(factor=2.0)
+            row = col.row(align=True)
+            row.operator("object.set_origin", text="Min Y").location = (obj.location.x, bounds_min[1], obj.location.z)
+            row.operator("object.set_origin", text="Center Y").location = (obj.location.x, center[1], obj.location.z)
+            row.operator("object.set_origin", text="Max Y").location = (obj.location.x, bounds_max[1], obj.location.z)
+            
+            col.separator(factor=2.0)
+            row = col.row(align=True)
+            row.operator("object.set_origin_to_selection",text="Origin to Selected")
+            
+        else:
+            layout.label(text="Select a mesh object.")
 
 class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
     """Operator to remove sharp face attribute and add modifiers with adjustable parameters"""
@@ -45,25 +101,39 @@ class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
             mod.thresh = self.threshold
         return {'FINISHED'}
 
-class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
-    """Creates a Panel in the 3D View Tool Shelf"""
-    bl_label = "Mondo Tools"
-    bl_idname = "VIEW3D_PT_custom"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Mondo"
+class OBJECT_OT_SetOrigin(bpy.types.Operator):
+    """Operator to set the origin to a specified location"""
+    bl_idname = "object.set_origin"
+    bl_label = "Set Origin"
+    bl_options = {'REGISTER', 'UNDO'}
 
-    def draw(self, context):
-        layout = self.layout
-        layout.operator(RemoveSharpFaceAttributeOperator.bl_idname)
+    location: bpy.props.FloatVectorProperty(size=3)
+
+    def execute(self, context):
+        set_origin(context, self.location)
+        return {'FINISHED'}
+    
+class OBJECT_OT_SetOriginToSelection(bpy.types.Operator):
+    """Operator to set the origin to the selection"""
+    bl_idname = "object.set_origin_to_selection"
+    bl_label = "Origin to Selection"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        return set_origin_to_selection(context)
+
 
 def register():
     bpy.utils.register_class(RemoveSharpFaceAttributeOperator)
     bpy.utils.register_class(ATTRIBUTE_PT_custom_panel)
+    bpy.utils.register_class(OBJECT_OT_SetOrigin)
+    bpy.utils.register_class(OBJECT_OT_SetOriginToSelection)
 
 def unregister():
     bpy.utils.unregister_class(RemoveSharpFaceAttributeOperator)
     bpy.utils.unregister_class(ATTRIBUTE_PT_custom_panel)
+    bpy.utils.unregister_class(OBJECT_OT_SetOrigin)
+    bpy.utils.unregister_class(OBJECT_OT_SetOriginToSelection)
 
 if __name__ == "__main__":
     register()
