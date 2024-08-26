@@ -1,6 +1,7 @@
 import bpy
 from . import utilities
 from .utilities import calculate_bounds_and_center, set_origin, set_origin_to_selection
+from .MeshCopyAndPaste import MESH_OT_copy_selected, MESH_OT_paste_selected
 
 class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
     """Creates a Panel in the 3D View Tool Shelf"""
@@ -54,8 +55,18 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
             row = col.row(align=True)
             row.operator("object.set_origin_to_selection",text="Origin to Selected")
             
+            # Separator before adding Copy and Paste buttons
+            col.separator(factor=2.0)
+
+            # Row for Copy and Paste buttons
+            row = col.row(align=True)
+            row.operator("mesh.copy_selected", text="Copy Mesh", icon='COPYDOWN')
+            row.operator("mesh.paste_selected", text="Paste Mesh", icon='PASTEDOWN')
+            
         else:
             layout.label(text="Select a mesh object.")
+            
+       
 
 class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
     """Operator to remove sharp face attribute and add modifiers with adjustable parameters"""
@@ -128,12 +139,16 @@ def register():
     bpy.utils.register_class(ATTRIBUTE_PT_custom_panel)
     bpy.utils.register_class(OBJECT_OT_SetOrigin)
     bpy.utils.register_class(OBJECT_OT_SetOriginToSelection)
+    bpy.utils.register_class(MESH_OT_copy_selected)
+    bpy.utils.register_class(MESH_OT_paste_selected)
 
 def unregister():
     bpy.utils.unregister_class(RemoveSharpFaceAttributeOperator)
     bpy.utils.unregister_class(ATTRIBUTE_PT_custom_panel)
     bpy.utils.unregister_class(OBJECT_OT_SetOrigin)
     bpy.utils.unregister_class(OBJECT_OT_SetOriginToSelection)
+    bpy.utils.unregister_class(MESH_OT_copy_selected)
+    bpy.utils.unregister_class(MESH_OT_paste_selected)
 
 if __name__ == "__main__":
     register()
