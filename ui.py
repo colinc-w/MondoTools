@@ -15,10 +15,6 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
         layout = self.layout
         obj = context.object
         
-        layout.operator(RemoveSharpFaceAttributeOperator.bl_idname, icon='MOD_NORMALEDIT')
-        
-        layout.separator(factor=1.5)
-        
         if obj and obj.type == 'MESH':
             bounds_min, bounds_max, center = utilities.calculate_bounds_and_center(obj)
             
@@ -28,21 +24,21 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
             
             # Top row
             row = col.row(align=True)
-            row.operator("object.set_origin", text="Max XZ").location = (bounds_max[0], obj.location.y, bounds_max[2])  
-            row.operator("object.set_origin", text="Max Z").location = (center[0], obj.location.y, bounds_max[2])  # Centered on X
-            row.operator("object.set_origin", text="Min XZ").location = (bounds_min[0], obj.location.y, bounds_max[2]) 
+            row.operator("object.set_origin", text="Max XZ").location = (bounds_max[0], obj.location.y, bounds_max[2])
+            row.operator("object.set_origin", text="Max Z").location = (center[0], obj.location.y, bounds_max[2])
+            row.operator("object.set_origin", text="Min XZ").location = (bounds_min[0], obj.location.y, bounds_max[2])
             
             # Middle row
             row = col.row(align=True)
-            row.operator("object.set_origin", text="Max X").location = (bounds_max[0], obj.location.y, center[2])  # Centered on Z
+            row.operator("object.set_origin", text="Max X").location = (bounds_max[0], obj.location.y, center[2])
             row.operator("object.set_origin", text="Center").location = center
-            row.operator("object.set_origin", text="Min X").location = (bounds_min[0], obj.location.y, center[2])  # Centered on Z
+            row.operator("object.set_origin", text="Min X").location = (bounds_min[0], obj.location.y, center[2])
             
             # Bottom row
             row = col.row(align=True)
-            row.operator("object.set_origin", text="Max X-Z").location = (bounds_max[0], obj.location.y, bounds_min[2])  # Already X-Z
-            row.operator("object.set_origin", text="Min Z").location = (center[0], obj.location.y, bounds_min[2])  # Centered on X
-            row.operator("object.set_origin", text="Min X-Z").location = (bounds_min[0], obj.location.y, bounds_min[2])  # Already X-Z
+            row.operator("object.set_origin", text="Max X-Z").location = (bounds_max[0], obj.location.y, bounds_min[2])
+            row.operator("object.set_origin", text="Min Z").location = (center[0], obj.location.y, bounds_min[2])
+            row.operator("object.set_origin", text="Min X-Z").location = (bounds_min[0], obj.location.y, bounds_min[2])
             
             # Separate Y-axis controls
             col.separator(factor=2.0)
@@ -53,7 +49,7 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
             
             col.separator(factor=2.0)
             row = col.row(align=True)
-            row.operator("object.set_origin_to_selection",text="Origin to Selected")
+            row.operator("object.set_origin_to_selection", text="Origin to Selected")
             
             # Separator before adding Copy and Paste buttons
             col.separator(factor=2.0)
@@ -65,8 +61,6 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
             
         else:
             layout.label(text="Select a mesh object.")
-            
-       
 
 class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
     """Operator to remove sharp face attribute and add modifiers with adjustable parameters"""
@@ -113,14 +107,28 @@ class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 class OBJECT_OT_SetOrigin(bpy.types.Operator):
-    """Operator to set the origin to a specified location"""
+    """Operator to set the origin to a specified location, with Alt-click also zeroing out the Z position"""
     bl_idname = "object.set_origin"
     bl_label = "Set Origin"
     bl_options = {'REGISTER', 'UNDO'}
 
     location: bpy.props.FloatVectorProperty(size=3)
 
+    def invoke(self, context, event):
+        # Check if Alt key is pressed
+        if event.alt:
+            # Set origin to the specified location
+            set_origin(context, self.location)
+            # Set Z position to 0
+            for obj in context.selected_objects:
+                obj.location.z = 0
+            return {'FINISHED'}
+        else:
+            # Regular click, just set the origin
+            return self.execute(context)
+
     def execute(self, context):
+        # Set origin to the specified location
         set_origin(context, self.location)
         return {'FINISHED'}
     
