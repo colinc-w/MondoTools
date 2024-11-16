@@ -21,4 +21,9 @@ def unregister():
     TransformOrientationSync.unregister()
 
 if __name__ == "__main__":
+    try:
+        unregister()
+    except Exception as e:
+        print(f"Unregister error: {e}")
+
     register()

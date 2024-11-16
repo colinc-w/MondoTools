@@ -2,6 +2,9 @@ import bpy
 from . import utilities
 from .utilities import calculate_bounds_and_center, set_origin, set_origin_to_selection
 from .MeshCopyAndPaste import MESH_OT_copy_selected, MESH_OT_paste_selected
+import importlib
+
+importlib.reload(utilities)
 
 class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
     """Creates a Panel in the 3D View Tool Shelf"""
@@ -211,22 +214,38 @@ class OBJECT_OT_OriginToWorldZero(bpy.types.Operator):
 
 
 def register():
-    bpy.utils.register_class(RemoveSharpFaceAttributeOperator)
-    bpy.utils.register_class(ATTRIBUTE_PT_custom_panel)
-    bpy.utils.register_class(OBJECT_OT_SetOrigin)
-    bpy.utils.register_class(OBJECT_OT_SetOriginToSelection)
-    bpy.utils.register_class(OBJECT_OT_OriginToWorldZero)
-    bpy.utils.register_class(MESH_OT_copy_selected)
-    bpy.utils.register_class(MESH_OT_paste_selected)
+    classes = [
+        RemoveSharpFaceAttributeOperator,
+        ATTRIBUTE_PT_custom_panel,
+        OBJECT_OT_SetOrigin,
+        OBJECT_OT_SetOriginToSelection,
+        OBJECT_OT_OriginToWorldZero,
+        MESH_OT_copy_selected,
+        MESH_OT_paste_selected,
+    ]
+
+    for cls in classes:
+        bpy.utils.register_class(cls)
 
 def unregister():
-    bpy.utils.unregister_class(RemoveSharpFaceAttributeOperator)
-    bpy.utils.unregister_class(ATTRIBUTE_PT_custom_panel)
-    bpy.utils.unregister_class(OBJECT_OT_SetOrigin)
-    bpy.utils.unregister_class(OBJECT_OT_SetOriginToSelection)
-    bpy.utils.register_class(OBJECT_OT_OriginToWorldZero)
-    bpy.utils.unregister_class(MESH_OT_copy_selected)
-    bpy.utils.unregister_class(MESH_OT_paste_selected)
+    classes = [
+        RemoveSharpFaceAttributeOperator,
+        ATTRIBUTE_PT_custom_panel,
+        OBJECT_OT_SetOrigin,
+        OBJECT_OT_SetOriginToSelection,
+        OBJECT_OT_OriginToWorldZero,
+        MESH_OT_copy_selected,
+        MESH_OT_paste_selected,
+    ]
+
+    for cls in reversed(classes):
+        bpy.utils.unregister_class(cls)
+
 
 if __name__ == "__main__":
+    try:
+        unregister()
+    except Exception as e:
+        print(f"Unregister error: {e}")
+
     register()

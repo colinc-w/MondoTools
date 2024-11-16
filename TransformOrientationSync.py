@@ -36,8 +36,5 @@ def load_post_handler(dummy):
 
 # Register the handler
 register()
-
-# Register the handler for new file loads
 bpy.app.handlers.load_post.append(load_post_handler)
 
-# To unregister, call unregister()
