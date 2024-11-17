@@ -10,34 +10,34 @@ def copy_selected_mesh_data():
     obj = bpy.context.active_object
     if obj and obj.type == 'MESH' and obj.mode == 'EDIT':
         bm = bmesh.from_edit_mesh(obj.data)
-        
+
         # Get selected geometry
         selected_verts = [v for v in bm.verts if v.select]
         selected_edges = [e for e in bm.edges if e.select]
         selected_faces = [f for f in bm.faces if f.select]
-        
+
         # Create a new BMesh to store the selected data
         copied_mesh_data = bmesh.new()
-        
+
         # Copy selected vertices
         vert_map = {}
         for v in selected_verts:
             vert_map[v] = copied_mesh_data.verts.new(v.co)
-        
+
         copied_mesh_data.verts.index_update()
-        
+
         # Copy selected edges
         for e in selected_edges:
             copied_mesh_data.edges.new((vert_map[e.verts[0]], vert_map[e.verts[1]]))
-        
+
         copied_mesh_data.edges.index_update()
-        
+
         # Copy selected faces
         for f in selected_faces:
             copied_mesh_data.faces.new([vert_map[v] for v in f.verts])
-        
+
         copied_mesh_data.faces.index_update()
-        
+
         print("Selected mesh data copied.")
 
 def paste_selected_mesh_data():
@@ -46,29 +46,52 @@ def paste_selected_mesh_data():
     obj = bpy.context.active_object
     if copied_mesh_data and obj and obj.type == 'MESH' and obj.mode == 'EDIT':
         bm = bmesh.from_edit_mesh(obj.data)
-        
+
+        # Deselect all existing geometry
+        for v in bm.verts:
+            v.select = False
+        for e in bm.edges:
+            e.select = False
+        for f in bm.faces:
+            f.select = False
+
         # Create a map to track new vertices in the target mesh
         vert_map = {}
+        new_verts = []
         for v in copied_mesh_data.verts:
-            vert_map[v] = bm.verts.new(v.co)
-        
+            new_vert = bm.verts.new(v.co)
+            vert_map[v] = new_vert
+            new_verts.append(new_vert)
+
         bm.verts.index_update()
-        
+
         # Create new edges in the target mesh
+        new_edges = []
         for e in copied_mesh_data.edges:
-            bm.edges.new((vert_map[e.verts[0]], vert_map[e.verts[1]]))
-        
+            new_edge = bm.edges.new((vert_map[e.verts[0]], vert_map[e.verts[1]]))
+            new_edges.append(new_edge)
+
         bm.edges.index_update()
-        
+
         # Create new faces in the target mesh
+        new_faces = []
         for f in copied_mesh_data.faces:
-            bm.faces.new([vert_map[v] for v in f.verts])
-        
+            new_face = bm.faces.new([vert_map[v] for v in f.verts])
+            new_faces.append(new_face)
+
         bm.faces.index_update()
-        
+
+        # Select the newly created geometry
+        for v in new_verts:
+            v.select = True
+        for e in new_edges:
+            e.select = True
+        for f in new_faces:
+            f.select = True
+
         # Recalculate normals to fix the display issue
         bm.normal_update()
-        
+
         # Update the mesh
         bmesh.update_edit_mesh(obj.data)
         print("Selected mesh data pasted, and normals updated.")
