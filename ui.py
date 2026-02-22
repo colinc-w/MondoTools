@@ -19,7 +19,8 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
         obj = context.object
         
         layout.operator(RemoveSharpFaceAttributeOperator.bl_idname, icon='MOD_NORMALEDIT')
-        
+        layout.operator("object.rename_with_child", icon='FONT_DATA')
+
         layout.separator(factor=1)
         
         if obj and obj.type == 'MESH':
@@ -103,6 +104,11 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
             row = col.row(align=True)
             row.operator("mesh.copy_selected", text="Copy Mesh", icon='COPYDOWN')
             row.operator("mesh.paste_selected", text="Paste Mesh", icon='PASTEDOWN')
+            
+            # New row with button for "Set Clicked Element Active"
+            col.separator(factor=1.5)
+            row = col.row(align=True)
+            row.operator("mesh.set_clicked_active", text="", icon='PIVOT_ACTIVE')  # New button here
             
         else:
             layout.label(text="Select a mesh object.")
@@ -213,6 +219,45 @@ class OBJECT_OT_OriginToWorldZero(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class OBJECT_OT_rename_with_child(bpy.types.Operator):
+    """Rename the active object, its data block, and optionally its first child mesh"""
+    bl_idname = "object.rename_with_child"
+    bl_label = "Rename Object & Child Mesh"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    new_name: bpy.props.StringProperty(name="New Name", default="")
+
+    def invoke(self, context, event):
+        obj = context.active_object
+        if obj:
+            self.new_name = obj.name
+        return context.window_manager.invoke_props_dialog(self, width=300)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.activate_init = True
+        layout.prop(self, "new_name", text="Name")
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None:
+            self.report({'WARNING'}, "No active object selected.")
+            return {'CANCELLED'}
+
+        obj.name = self.new_name
+        if obj.data:
+            obj.data.name = self.new_name
+
+        for child in obj.children:
+            if child.type == 'MESH':
+                child.name = self.new_name
+                if child.data:
+                    child.data.name = self.new_name
+                break
+
+        return {'FINISHED'}
+
+
 def register():
     classes = [
         RemoveSharpFaceAttributeOperator,
@@ -220,6 +265,7 @@ def register():
         OBJECT_OT_SetOrigin,
         OBJECT_OT_SetOriginToSelection,
         OBJECT_OT_OriginToWorldZero,
+        OBJECT_OT_rename_with_child,
         MESH_OT_copy_selected,
         MESH_OT_paste_selected,
     ]
@@ -234,6 +280,7 @@ def unregister():
         OBJECT_OT_SetOrigin,
         OBJECT_OT_SetOriginToSelection,
         OBJECT_OT_OriginToWorldZero,
+        OBJECT_OT_rename_with_child,
         MESH_OT_copy_selected,
         MESH_OT_paste_selected,
     ]
