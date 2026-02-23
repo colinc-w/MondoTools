@@ -108,12 +108,10 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
             col.separator(factor=1.5)
             wm = context.window_manager
             row = col.row(align=True)
-            op = row.operator("mondo.set_transform_interactively", text="Set + Align Transform",
-                              icon='ORIENTATION_NORMAL', depress=(wm.mondo_interactive_running == 'align'))
-            op.align_orientation = True
-            op2 = row.operator("mondo.set_transform_interactively", text="Set Transform",
-                               icon='ORIENTATION_LOCAL', depress=(wm.mondo_interactive_running == 'no_align'))
-            op2.align_orientation = False
+            row.operator("mesh.set_transform_align", text="Set + Align Transform",
+                         icon='ORIENTATION_NORMAL', depress=(wm.mondo_interactive_running == 'align'))
+            row.operator("mesh.set_transform_no_align", text="Set Transform",
+                         icon='ORIENTATION_LOCAL', depress=(wm.mondo_interactive_running == 'no_align'))
             
         else:
             layout.label(text="Select a mesh object.")
