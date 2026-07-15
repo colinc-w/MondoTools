@@ -8,8 +8,14 @@ from bpy_extras.view3d_utils import region_2d_to_vector_3d, region_2d_to_origin_
 # Module-level helpers
 # ---------------------------------------------------------------------------
 
-def _find_best_element(bm, mw, region, rv3d, mouse_co, context):
-    """Raycast + screen-distance picking. Returns (best_elem, best_cursor) or (None, None)."""
+def _find_best_element(bm, mw, region, rv3d, mouse_co, context, obj=None, hit_face_index=None):
+    """Raycast + screen-distance picking. Returns (best_elem, best_cursor, best_dist).
+
+    obj            – object whose mesh bm belongs to; used to validate the internal
+                     raycast. Defaults to context.active_object when None.
+    hit_face_index – when provided, skip the internal raycast and use this face
+                     index directly (caller already has a raycast result).
+    """
 
     def screen_dist(world_co):
         s = location_3d_to_region_2d(region, rv3d, world_co)
@@ -19,7 +25,19 @@ def _find_best_element(bm, mw, region, rv3d, mouse_co, context):
 
     show_xray = context.space_data.shading.show_xray
 
-    if show_xray:
+    if hit_face_index is not None:
+        # Caller already raycasted; use the provided face and its neighbours.
+        bm.faces.ensure_lookup_table()
+        if hit_face_index < 0 or hit_face_index >= len(bm.faces):
+            return None, None, float('inf')
+        hit_face = bm.faces[hit_face_index]
+        adjacent_faces = set()
+        for v in hit_face.verts:
+            adjacent_faces.update(v.link_faces)
+        verts = {v for f in adjacent_faces for v in f.verts}
+        edges = {e for f in adjacent_faces for e in f.edges}
+        faces = adjacent_faces
+    elif show_xray:
         verts = bm.verts
         edges = bm.edges
         faces = bm.faces
@@ -30,16 +48,20 @@ def _find_best_element(bm, mw, region, rv3d, mouse_co, context):
         result, _, _, face_index, hit_obj, _ = context.scene.ray_cast(
             depsgraph, ray_origin, ray_direction
         )
-        obj = context.active_object
-        if not result or hit_obj.original != obj:
-            return None, None
+        target_obj = obj if obj is not None else context.active_object
+        if not result or hit_obj.original != target_obj:
+            return None, None, float('inf')
         bm.faces.ensure_lookup_table()
         if face_index < 0 or face_index >= len(bm.faces):
-            return None, None
+            return None, None, float('inf')
         hit_face = bm.faces[face_index]
-        verts = set(hit_face.verts)
-        edges = set(hit_face.edges)
-        faces = {hit_face}
+        # Expand to one ring of adjacent faces so near-boundary elements aren't missed
+        adjacent_faces = set()
+        for v in hit_face.verts:
+            adjacent_faces.update(v.link_faces)
+        verts = {v for f in adjacent_faces for v in f.verts}
+        edges = {e for f in adjacent_faces for e in f.edges}
+        faces = adjacent_faces
 
     best_dist = float('inf')
     best_elem = None
@@ -63,7 +85,27 @@ def _find_best_element(bm, mw, region, rv3d, mouse_co, context):
         if d < best_dist:
             best_dist, best_elem, best_cursor = d, f, world_co
 
-    return best_elem, best_cursor
+    return best_elem, best_cursor, best_dist
+
+
+def _snap_object_mode(context, hit_obj, face_index, region, rv3d, mouse_co):
+    """Return (snap_position, snap_elem) for the nearest vert/edge-mid/face-center
+    on hit_obj at the given face, or (None, None) on failure."""
+    depsgraph = context.evaluated_depsgraph_get()
+    eval_obj = hit_obj.evaluated_get(depsgraph)
+    temp_mesh = eval_obj.to_mesh()
+    bm = bmesh.new()
+    bm.from_mesh(temp_mesh)
+    bm.normal_update()
+
+    snap_elem, snap_pos, _ = _find_best_element(
+        bm, hit_obj.matrix_world, region, rv3d, mouse_co, context,
+        hit_face_index=face_index,
+    )
+
+    bm.free()
+    eval_obj.to_mesh_clear()
+    return snap_pos, snap_elem
 
 
 def _align_cursor_to_element(context, best_elem, mw):
@@ -135,6 +177,12 @@ class MONDO_OT_set_transform_align(bpy.types.Operator):
             self.report({'ERROR'}, "Must be run from a 3D Viewport")
             return {'CANCELLED'}
 
+        # Toggle off if already running
+        if context.window_manager.mondo_interactive_running == 'align':
+            context.window_manager.mondo_interactive_running = ''
+            context.area.tag_redraw()
+            return {'CANCELLED'}
+
         self.region = context.region
         self.rv3d = context.space_data.region_3d
         context.window_manager.mondo_interactive_running = 'align'
@@ -143,36 +191,59 @@ class MONDO_OT_set_transform_align(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        # Exit cleanly if state was cleared externally (e.g. mode change, other tool)
+        if context.window_manager.mondo_interactive_running != 'align':
+            return {'CANCELLED'}
+
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             mouse_co = (event.mouse_region_x, event.mouse_region_y)
+            xray = context.space_data.shading.show_xray
+            miss = {'PASS_THROUGH'} if xray else {'RUNNING_MODAL'}
 
             if context.mode == 'OBJECT':
                 ray_origin = region_2d_to_origin_3d(self.region, self.rv3d, mouse_co)
                 ray_direction = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
                 depsgraph = context.evaluated_depsgraph_get()
-                result, location, normal, _, _, _ = context.scene.ray_cast(
+                result, location, normal, face_index, hit_obj, _ = context.scene.ray_cast(
                     depsgraph, ray_origin, ray_direction
                 )
                 if not result:
-                    return {'CANCELLED'}
-                _place_cursor_object_mode(context, location, normal, align=True)
+                    return miss
+                if not event.alt and hit_obj.original not in set(context.selected_objects):
+                    return miss
+                snap_pos, _ = _snap_object_mode(
+                    context, hit_obj.original, face_index, self.region, self.rv3d, mouse_co
+                )
+                _place_cursor_object_mode(context, snap_pos or location, normal, align=True)
 
             elif context.mode == 'EDIT_MESH':
-                obj = context.active_object
-                if obj is None or obj.type != 'MESH':
-                    return {'CANCELLED'}
-                bm = bmesh.from_edit_mesh(obj.data)
-                mw = obj.matrix_world
-                best_elem, best_cursor = _find_best_element(
-                    bm, mw, self.region, self.rv3d, mouse_co, context
-                )
+                # Alt: search across all objects currently in edit mode
+                objects_to_search = list(context.objects_in_mode) if event.alt else [context.active_object]
+
+                best_dist = float('inf')
+                best_elem = None
+                best_cursor = None
+                best_obj = None
+
+                for ob in objects_to_search:
+                    if ob is None or ob.type != 'MESH':
+                        continue
+                    bm = bmesh.from_edit_mesh(ob.data)
+                    elem, cursor, dist = _find_best_element(
+                        bm, ob.matrix_world, self.region, self.rv3d, mouse_co, context, obj=ob
+                    )
+                    if elem is not None and dist < best_dist:
+                        best_dist, best_elem, best_cursor, best_obj = dist, elem, cursor, ob
+
                 if best_elem is None:
-                    return {'CANCELLED'}
+                    return miss
+
+                bm = bmesh.from_edit_mesh(best_obj.data)
                 bm.select_history.clear()
                 bm.select_history.add(best_elem)
                 context.scene.cursor.location = best_cursor
-                bmesh.update_edit_mesh(obj.data)
-                _align_cursor_to_element(context, best_elem, mw)
+                bmesh.update_edit_mesh(best_obj.data)
+                _align_cursor_to_element(context, best_elem, best_obj.matrix_world)
                 context.scene.tool_settings.transform_pivot_point = 'CURSOR'
 
             context.window_manager.mondo_interactive_running = ''
@@ -200,6 +271,12 @@ class MONDO_OT_set_transform_no_align(bpy.types.Operator):
             self.report({'ERROR'}, "Must be run from a 3D Viewport")
             return {'CANCELLED'}
 
+        # Toggle off if already running
+        if context.window_manager.mondo_interactive_running == 'no_align':
+            context.window_manager.mondo_interactive_running = ''
+            context.area.tag_redraw()
+            return {'CANCELLED'}
+
         self.region = context.region
         self.rv3d = context.space_data.region_3d
         context.window_manager.mondo_interactive_running = 'no_align'
@@ -208,36 +285,58 @@ class MONDO_OT_set_transform_no_align(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        # Exit cleanly if state was cleared externally (e.g. mode change, other tool)
+        if context.window_manager.mondo_interactive_running != 'no_align':
+            return {'CANCELLED'}
+
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             mouse_co = (event.mouse_region_x, event.mouse_region_y)
+            xray = context.space_data.shading.show_xray
+            miss = {'PASS_THROUGH'} if xray else {'RUNNING_MODAL'}
 
             if context.mode == 'OBJECT':
                 ray_origin = region_2d_to_origin_3d(self.region, self.rv3d, mouse_co)
                 ray_direction = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
                 depsgraph = context.evaluated_depsgraph_get()
-                result, location, normal, _, _, _ = context.scene.ray_cast(
+                result, location, normal, face_index, hit_obj, _ = context.scene.ray_cast(
                     depsgraph, ray_origin, ray_direction
                 )
                 if not result:
-                    return {'CANCELLED'}
-                _place_cursor_object_mode(context, location, normal, align=False)
+                    return miss
+                if not event.alt and hit_obj.original not in set(context.selected_objects):
+                    return miss
+                snap_pos, _ = _snap_object_mode(
+                    context, hit_obj.original, face_index, self.region, self.rv3d, mouse_co
+                )
+                _place_cursor_object_mode(context, snap_pos or location, normal, align=False)
 
             elif context.mode == 'EDIT_MESH':
-                obj = context.active_object
-                if obj is None or obj.type != 'MESH':
-                    return {'CANCELLED'}
-                bm = bmesh.from_edit_mesh(obj.data)
-                mw = obj.matrix_world
-                best_elem, best_cursor = _find_best_element(
-                    bm, mw, self.region, self.rv3d, mouse_co, context
-                )
+                # Alt: search across all objects currently in edit mode
+                objects_to_search = list(context.objects_in_mode) if event.alt else [context.active_object]
+
+                best_dist = float('inf')
+                best_elem = None
+                best_cursor = None
+                best_obj = None
+
+                for ob in objects_to_search:
+                    if ob is None or ob.type != 'MESH':
+                        continue
+                    bm = bmesh.from_edit_mesh(ob.data)
+                    elem, cursor, dist = _find_best_element(
+                        bm, ob.matrix_world, self.region, self.rv3d, mouse_co, context, obj=ob
+                    )
+                    if elem is not None and dist < best_dist:
+                        best_dist, best_elem, best_cursor, best_obj = dist, elem, cursor, ob
+
                 if best_elem is None:
-                    return {'CANCELLED'}
+                    return miss
+
+                bm = bmesh.from_edit_mesh(best_obj.data)
                 bm.select_history.clear()
                 bm.select_history.add(best_elem)
                 context.scene.cursor.location = best_cursor
-                bmesh.update_edit_mesh(obj.data)
-                # No alignment — just set LOCAL orientation
+                bmesh.update_edit_mesh(best_obj.data)
                 context.scene.transform_orientation_slots[0].type = 'LOCAL'
                 context.scene.tool_settings.transform_pivot_point = 'CURSOR'
 

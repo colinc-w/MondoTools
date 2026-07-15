@@ -1,10 +1,17 @@
 import bpy
-from . import utilities
-from .utilities import calculate_bounds_and_center, set_origin, set_origin_to_selection
-from .MeshCopyAndPaste import MESH_OT_copy_selected, MESH_OT_paste_selected
+import math
+import sys
 import importlib
+from . import utilities
+from . import FaceWeightedNormals
+from . import AngleLimitedBevel
+from .utilities import calculate_bounds_and_center, set_origin, set_origin_to_selection
+from .MeshCopyAndPaste import MESH_OT_cut_selected, MESH_OT_copy_selected, MESH_OT_paste_selected
+from .AngleLimitedBevel import MESH_OT_angle_limited_bevel
 
 importlib.reload(utilities)
+importlib.reload(FaceWeightedNormals)
+importlib.reload(AngleLimitedBevel)
 
 class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
     """Creates a Panel in the 3D View Tool Shelf"""
@@ -22,99 +29,149 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
         layout.operator("object.rename_with_child", icon='FONT_DATA')
 
         layout.separator(factor=1)
-        
+
         if obj and obj.type == 'MESH':
-            bounds_min, bounds_max, center = utilities.calculate_bounds_and_center(obj)
-            
-            layout.label(text="Set Object Origin:", icon='OBJECT_ORIGIN')
-            
+            scene = context.scene
             col = layout.column(align=True)
-            
-            # Top row
+            op = col.operator(MESH_OT_angle_limited_bevel.bl_idname,
+                              icon='MOD_BEVEL')
+            op.direction = scene.mondo_bevel_direction
+            op.angle = scene.mondo_bevel_angle
             row = col.row(align=True)
-            max_xz_op = row.operator("object.set_origin", text="Max XZ")
-            max_xz_op.location = (bounds_max[0], obj.location.y, bounds_max[2])
-            max_xz_op.axis = 'XZ'
-            
-            max_z_op = row.operator("object.set_origin", text="Max Z")
-            max_z_op.location = (center[0], obj.location.y, bounds_max[2])
-            max_z_op.axis = 'Z'
-            
-            min_xz_op = row.operator("object.set_origin", text="Min XZ")
-            min_xz_op.location = (bounds_min[0], obj.location.y, bounds_max[2])
-            min_xz_op.axis = 'XZ'
-            
-            # Middle row
-            row = col.row(align=True)
-            max_x_op = row.operator("object.set_origin", text="Max X")
-            max_x_op.location = (bounds_max[0], obj.location.y, center[2])
-            max_x_op.axis = 'X'
-            
-            center_op = row.operator("object.set_origin", text="Center")
-            center_op.location = center
-            center_op.axis = 'ALL'
-            
-            min_x_op = row.operator("object.set_origin", text="Min X")
-            min_x_op.location = (bounds_min[0], obj.location.y, center[2])
-            min_x_op.axis = 'X'
-            
-             # Bottom row
-            row = col.row(align=True)
-            max_xz_op = row.operator("object.set_origin", text="Max X-Z")
-            max_xz_op.location = (bounds_max[0], obj.location.y, bounds_min[2])
-            max_xz_op.axis = 'XZ'
-            
-            min_z_op = row.operator("object.set_origin", text="Min Z")
-            min_z_op.location = (center[0], obj.location.y, bounds_min[2])
-            min_z_op.axis = 'Z'
-            
-            min_xz_op = row.operator("object.set_origin", text="Min X-Z")
-            min_xz_op.location = (bounds_min[0], obj.location.y, bounds_min[2])
-            min_xz_op.axis = 'XZ'
-            
-            # Separator before adding Copy and Paste buttons
-            col.separator(factor=1.5)
-            
-            # Separate row for Y-axis controls
-            row = col.row(align=True)
-            min_y_op = row.operator("object.set_origin", text="Min Y")
-            min_y_op.location = (obj.location.x, bounds_min[1], obj.location.z)
-            min_y_op.axis = 'Y'
-            
-            center_y_op = row.operator("object.set_origin", text="Center Y")
-            center_y_op.location = (obj.location.x, center[1], obj.location.z)
-            center_y_op.axis = 'Y'
-            
-            max_y_op = row.operator("object.set_origin", text="Max Y")
-            max_y_op.location = (obj.location.x, bounds_max[1], obj.location.z)
-            max_y_op.axis = 'Y'
-            
-            col.separator(factor=2.0)
-            row = col.row(align=True)
-            row.operator("object.set_origin_to_selection", text="Origin to Selected")
-            
-            col.separator(factor=1.0)
-            row = col.row(align=True)
-            row.operator("object.origin_to_world_zero", text="Origin to World Zero")
-            
-            # Separator before adding Copy and Paste buttons
+            row.prop(scene, "mondo_bevel_angle")
+            row.prop(scene, "mondo_bevel_direction", expand=True, icon_only=True)
+
+            layout.separator(factor=1)
+
+        if obj and obj.type == 'MESH':
+            wm = context.window_manager
+
+            # Collapsible origin section (skipping it also skips the
+            # per-redraw bounds calculation)
+            header = layout.row(align=True)
+            header.prop(wm, "mondo_show_origin",
+                        icon='TRIA_DOWN' if wm.mondo_show_origin else 'TRIA_RIGHT',
+                        text="Set Object Origin", emboss=False)
+
+            if wm.mondo_show_origin:
+                bounds_min, bounds_max, center = utilities.calculate_bounds_and_center(obj)
+
+                col = layout.column(align=True)
+
+                # Top row
+                row = col.row(align=True)
+                max_xz_op = row.operator("object.set_origin", text="Max XZ")
+                max_xz_op.location = (bounds_max[0], obj.location.y, bounds_max[2])
+                max_xz_op.axis = 'XZ'
+
+                max_z_op = row.operator("object.set_origin", text="Max Z")
+                max_z_op.location = (center[0], obj.location.y, bounds_max[2])
+                max_z_op.axis = 'Z'
+
+                min_xz_op = row.operator("object.set_origin", text="Min XZ")
+                min_xz_op.location = (bounds_min[0], obj.location.y, bounds_max[2])
+                min_xz_op.axis = 'XZ'
+
+                # Middle row
+                row = col.row(align=True)
+                max_x_op = row.operator("object.set_origin", text="Max X")
+                max_x_op.location = (bounds_max[0], obj.location.y, center[2])
+                max_x_op.axis = 'X'
+
+                center_op = row.operator("object.set_origin", text="Center")
+                center_op.location = center
+                center_op.axis = 'ALL'
+
+                min_x_op = row.operator("object.set_origin", text="Min X")
+                min_x_op.location = (bounds_min[0], obj.location.y, center[2])
+                min_x_op.axis = 'X'
+
+                # Bottom row
+                row = col.row(align=True)
+                max_xz_op = row.operator("object.set_origin", text="Max X-Z")
+                max_xz_op.location = (bounds_max[0], obj.location.y, bounds_min[2])
+                max_xz_op.axis = 'XZ'
+
+                min_z_op = row.operator("object.set_origin", text="Min Z")
+                min_z_op.location = (center[0], obj.location.y, bounds_min[2])
+                min_z_op.axis = 'Z'
+
+                min_xz_op = row.operator("object.set_origin", text="Min X-Z")
+                min_xz_op.location = (bounds_min[0], obj.location.y, bounds_min[2])
+                min_xz_op.axis = 'XZ'
+
+                col.separator(factor=1.5)
+
+                # Separate row for Y-axis controls
+                row = col.row(align=True)
+                min_y_op = row.operator("object.set_origin", text="Min Y")
+                min_y_op.location = (obj.location.x, bounds_min[1], obj.location.z)
+                min_y_op.axis = 'Y'
+
+                center_y_op = row.operator("object.set_origin", text="Center Y")
+                center_y_op.location = (obj.location.x, center[1], obj.location.z)
+                center_y_op.axis = 'Y'
+
+                max_y_op = row.operator("object.set_origin", text="Max Y")
+                max_y_op.location = (obj.location.x, bounds_max[1], obj.location.z)
+                max_y_op.axis = 'Y'
+
+                col.separator(factor=2.0)
+                row = col.row(align=True)
+                row.operator("object.set_origin_to_selection", text="Origin to Selected")
+
+                col.separator(factor=1.0)
+                row = col.row(align=True)
+                row.operator("object.origin_to_world_zero", text="Origin to World Zero")
+
+            col = layout.column(align=True)
             col.separator(factor=2.0)
 
-            # Row for Copy and Paste buttons
+            # Row for Cut, Copy, and Paste buttons
             row = col.row(align=True)
+            row.operator("mesh.cut_selected", text="Cut Mesh", icon='PASTEFLIPUP')
             row.operator("mesh.copy_selected", text="Copy Mesh", icon='COPYDOWN')
             row.operator("mesh.paste_selected", text="Paste Mesh", icon='PASTEDOWN')
-            
+
             col.separator(factor=1.5)
-            wm = context.window_manager
             row = col.row(align=True)
             row.operator("mesh.set_transform_align", text="Set + Align Transform",
                          icon='ORIENTATION_NORMAL', depress=(wm.mondo_interactive_running == 'align'))
             row.operator("mesh.set_transform_no_align", text="Set Transform",
                          icon='ORIENTATION_LOCAL', depress=(wm.mondo_interactive_running == 'no_align'))
-            
+
         else:
             layout.label(text="Select a mesh object.")
+
+        layout.separator(factor=1.5)
+        layout.operator("object.reload_mondo_tools", icon='FILE_REFRESH', text="Reload Addon")
+
+
+class OBJECT_OT_ReloadAddon(bpy.types.Operator):
+    """Reload all MondoTools modules from disk — use after editing source files"""
+    bl_idname = "object.reload_mondo_tools"
+    bl_label = "Reload Addon"
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        addon_name = __package__  # 'MondoToolsRepo'
+
+        def do_reload():
+            # Purge every cached submodule so Python re-reads from disk.
+            # Without this, addon_enable hits sys.modules and uses stale bytecode.
+            cached = [name for name in sys.modules if name.startswith(addon_name)]
+            for name in cached:
+                del sys.modules[name]
+            bpy.ops.preferences.addon_enable(module=addon_name)
+            return None  # don't repeat
+
+        # Disable first (unregisters all classes), then purge + re-enable on
+        # the next timer tick so the current operator finishes cleanly before
+        # its class is torn down.
+        bpy.ops.preferences.addon_disable(module=addon_name)
+        bpy.app.timers.register(do_reload, first_interval=0.05)
+        return {'FINISHED'}
+
 
 class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
     """Apply face weighted normals and auto smoothing, preserving hard edges"""
@@ -122,42 +179,51 @@ class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
     bl_label = "Face Weight Normals"
     bl_options = {'REGISTER', 'UNDO'}
 
-    # Properties to adjust the modifiers
+    # Properties to adjust the modifier
     angle: bpy.props.FloatProperty(
         name="Angle",
-        description="Angle for smoothing in degrees",
-        default=60.0,
+        description="Edges whose faces meet at more than this angle split the shading",
+        subtype='ANGLE',
+        default=math.radians(55.0),
         min=0.0,
-        max=360.0
+        max=math.pi
     )
-    weight: bpy.props.IntProperty(
-        name="Weight",
-        description="Weight for Weighted Normal",
-        default=100,
-        min=0,
-        max=100
-    )
-    threshold: bpy.props.FloatProperty(
-        name="Threshold",
-        description="Threshold for Weighted Normal",
-        default=1.00,
+    face_influence: bpy.props.FloatProperty(
+        name="Face Influence",
+        description="How strongly the largest coplanar face group dominates the normal",
+        subtype='FACTOR',
+        default=1.0,
         min=0.0,
-        max=10.0
+        max=1.0
     )
+    sum_coplanar: bpy.props.BoolProperty(
+        name="Sum Coplanar Faces",
+        description="Coplanar faces compete as a group by total area; disable for classic largest-single-face weighting",
+        default=True
+    )
+
+    @classmethod
+    def poll(cls, context):
+        # Modifier stack edits require Object Mode; grays the button out in Edit Mode
+        obj = context.active_object
+        return (obj is not None and obj.type == 'MESH'
+                and obj.mode == 'OBJECT')
 
     def execute(self, context):
         obj = context.active_object
         utilities.remove_sharp_face_attribute(obj)
-        if "Smooth by Angle" not in obj.modifiers:
-            utilities.add_modifier_with_node_group(obj)
-        obj.modifiers["Smooth by Angle"]["Input_1"] = self.angle * (3.14159 / 180)  # Convert angle to radians
 
-        if "WeightedNormal" not in obj.modifiers:
-            utilities.add_weighted_normal_modifier(obj)
-        mod = obj.modifiers.get("WeightedNormal", None)
-        if mod:
-            mod.weight = self.weight
-            mod.thresh = self.threshold
+        # The FWN group handles smooth-by-angle itself; migrate off the old
+        # two-modifier stack (stock WeightedNormal ranked faces individually
+        # and never summed coplanar areas)
+        for legacy_name in ("WeightedNormal", "Smooth by Angle"):
+            legacy = obj.modifiers.get(legacy_name)
+            if legacy is not None:
+                obj.modifiers.remove(legacy)
+
+        FaceWeightedNormals.add_fwn_modifier(
+            obj, angle_radians=self.angle, face_influence=self.face_influence,
+            sum_coplanar=self.sum_coplanar)
         return {'FINISHED'}
 
 class OBJECT_OT_SetOrigin(bpy.types.Operator):
@@ -261,32 +327,50 @@ class OBJECT_OT_rename_with_child(bpy.types.Operator):
         return {'FINISHED'}
 
 
-def register():
-    classes = [
-        RemoveSharpFaceAttributeOperator,
-        ATTRIBUTE_PT_custom_panel,
-        OBJECT_OT_SetOrigin,
-        OBJECT_OT_SetOriginToSelection,
-        OBJECT_OT_OriginToWorldZero,
-        OBJECT_OT_rename_with_child,
-        MESH_OT_copy_selected,
-        MESH_OT_paste_selected,
-    ]
+classes = [
+    OBJECT_OT_ReloadAddon,
+    RemoveSharpFaceAttributeOperator,
+    ATTRIBUTE_PT_custom_panel,
+    OBJECT_OT_SetOrigin,
+    OBJECT_OT_SetOriginToSelection,
+    OBJECT_OT_OriginToWorldZero,
+    OBJECT_OT_rename_with_child,
+    MESH_OT_cut_selected,
+    MESH_OT_copy_selected,
+    MESH_OT_paste_selected,
+    MESH_OT_angle_limited_bevel,
+]
 
+
+def register():
     for cls in classes:
         bpy.utils.register_class(cls)
 
+    bpy.types.Scene.mondo_bevel_direction = bpy.props.EnumProperty(
+        name="Direction",
+        items=AngleLimitedBevel.DIRECTION_ITEMS,
+        default='CONVEX'
+    )
+    bpy.types.Scene.mondo_bevel_angle = bpy.props.FloatProperty(
+        name="Angle",
+        description="Only bevel edges whose faces meet at more than this angle",
+        subtype='ANGLE',
+        default=math.radians(45.0),
+        min=0.0,
+        max=math.pi
+    )
+    bpy.types.WindowManager.mondo_show_origin = bpy.props.BoolProperty(
+        name="Set Object Origin",
+        description="Show the origin placement tools",
+        default=True
+    )
+
 def unregister():
-    classes = [
-        RemoveSharpFaceAttributeOperator,
-        ATTRIBUTE_PT_custom_panel,
-        OBJECT_OT_SetOrigin,
-        OBJECT_OT_SetOriginToSelection,
-        OBJECT_OT_OriginToWorldZero,
-        OBJECT_OT_rename_with_child,
-        MESH_OT_copy_selected,
-        MESH_OT_paste_selected,
-    ]
+    for prop in ("mondo_bevel_direction", "mondo_bevel_angle"):
+        if hasattr(bpy.types.Scene, prop):
+            delattr(bpy.types.Scene, prop)
+    if hasattr(bpy.types.WindowManager, "mondo_show_origin"):
+        delattr(bpy.types.WindowManager, "mondo_show_origin")
 
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

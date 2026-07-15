@@ -1,6 +1,49 @@
-import bpy
+﻿import bpy
 import bmesh
 from mathutils import Vector
+
+
+def set_gn_socket(mod, socket_name, value):
+    """Set a geometry-node modifier input by socket name.
+
+    The socket identifier is looked up in node_group.interface (Blender 4.2+),
+    then the value is written via whichever API this Blender supports:
+    - 5.2+: sockets are RNA properties — mod.properties.inputs.<id>.value
+    - 4.2–5.1: sockets are ID properties — mod[identifier] = value
+    - older: legacy "Input_1" style key
+    Returns True if the value was set.
+    """
+    if mod is None or mod.node_group is None:
+        return False
+    identifier = None
+    if hasattr(mod.node_group, 'interface'):
+        for item in mod.node_group.interface.items_tree:
+            if (getattr(item, 'item_type', None) == 'SOCKET'
+                    and getattr(item, 'in_out', None) == 'INPUT'
+                    and item.name == socket_name):
+                identifier = item.identifier
+                break
+    if identifier is not None:
+        # Blender 5.2+ path
+        inputs = getattr(getattr(mod, 'properties', None), 'inputs', None)
+        if inputs is not None:
+            socket = getattr(inputs, identifier, None)
+            if socket is not None:
+                socket.value = value
+                return True
+        # Blender 4.2–5.1 path
+        try:
+            mod[identifier] = value
+            return True
+        except TypeError:
+            pass
+    # Legacy fallback (Blender 4.1 and earlier)
+    try:
+        mod["Input_1"] = value
+        return True
+    except Exception:
+        pass
+    return False
 
 def remove_sharp_face_attribute(obj):
     if obj and obj.type == 'MESH' and "sharp_face" in obj.data.attributes:
@@ -8,35 +51,6 @@ def remove_sharp_face_attribute(obj):
         print("Attribute 'sharp_face' removed.")
     else:
         print("No 'sharp_face' attribute found.")
-
-def add_modifier_with_node_group(obj):
-    if "Smooth by Angle" in obj.modifiers:
-        print("Modifier 'Smooth by Angle' already exists.")
-        return
-    bpy.ops.object.modifier_add_node_group(
-        asset_library_type='ESSENTIALS',
-        asset_library_identifier="",
-        relative_asset_identifier="geometry_nodes\\smooth_by_angle.blend\\NodeTree\\Smooth by Angle"
-    )
-    if "Smooth by Angle" in obj.modifiers:
-        obj.modifiers["Smooth by Angle"]["Input_1"] = 1.13446  # Assuming radians; adjust if needed.
-        print("Modifier 'Smooth by Angle' added and configured.")
-    else:
-        print("Failed to add 'Smooth by Angle' modifier.")
-
-def add_weighted_normal_modifier(obj):
-    if "WeightedNormal" in obj.modifiers:
-        print("Weighted Normal modifier already exists.")
-        return
-    bpy.ops.object.modifier_add(type='WEIGHTED_NORMAL')
-    if "WeightedNormal" in obj.modifiers:
-        mod = obj.modifiers["WeightedNormal"]
-        mod.weight = 100
-        mod.keep_sharp = True
-        mod.use_face_influence = True
-        print("Weighted Normal modifier added and configured.")
-    else:
-        print("Failed to add Weighted Normal modifier.")
 
 def set_origin(context, location):
     """Set the origin of the active object to the specified location."""
