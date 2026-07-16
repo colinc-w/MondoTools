@@ -1,22 +1,15 @@
 import bpy
 import math
 import sys
-import importlib
 from . import utilities
 from . import FaceWeightedNormals
-from . import AngleLimitedBevel
-from .utilities import calculate_bounds_and_center, set_origin, set_origin_to_selection
-from .MeshCopyAndPaste import MESH_OT_cut_selected, MESH_OT_copy_selected, MESH_OT_paste_selected
-from .AngleLimitedBevel import MESH_OT_angle_limited_bevel
+from .utilities import set_origin, set_origin_to_selection
 
-importlib.reload(utilities)
-importlib.reload(FaceWeightedNormals)
-importlib.reload(AngleLimitedBevel)
 
-class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
+class MONDO_PT_main_panel(bpy.types.Panel):
     """Creates a Panel in the 3D View Tool Shelf"""
     bl_label = "Mondo Tools"
-    bl_idname = "VIEW3D_PT_custom"
+    bl_idname = "MONDO_PT_main"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Mondo"
@@ -24,8 +17,8 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         obj = context.object
-        
-        layout.operator(RemoveSharpFaceAttributeOperator.bl_idname, icon='MOD_NORMALEDIT')
+
+        layout.operator("object.remove_sharp_face_attribute_add_modifiers", icon='MOD_NORMALEDIT')
         layout.operator("object.rename_with_child", icon='FONT_DATA')
 
         layout.separator(factor=1)
@@ -33,7 +26,7 @@ class ATTRIBUTE_PT_custom_panel(bpy.types.Panel):
         if obj and obj.type == 'MESH':
             scene = context.scene
             col = layout.column(align=True)
-            op = col.operator(MESH_OT_angle_limited_bevel.bl_idname,
+            op = col.operator("mesh.angle_limited_bevel",
                               icon='MOD_BEVEL')
             op.direction = scene.mondo_bevel_direction
             op.angle = scene.mondo_bevel_angle
@@ -173,7 +166,7 @@ class OBJECT_OT_ReloadAddon(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class RemoveSharpFaceAttributeOperator(bpy.types.Operator):
+class MONDO_OT_face_weighted_normals(bpy.types.Operator):
     """Apply face weighted normals and auto smoothing, preserving hard edges"""
     bl_idname = "object.remove_sharp_face_attribute_add_modifiers"
     bl_label = "Face Weight Normals"
@@ -329,16 +322,12 @@ class OBJECT_OT_rename_with_child(bpy.types.Operator):
 
 classes = [
     OBJECT_OT_ReloadAddon,
-    RemoveSharpFaceAttributeOperator,
-    ATTRIBUTE_PT_custom_panel,
+    MONDO_OT_face_weighted_normals,
+    MONDO_PT_main_panel,
     OBJECT_OT_SetOrigin,
     OBJECT_OT_SetOriginToSelection,
     OBJECT_OT_OriginToWorldZero,
     OBJECT_OT_rename_with_child,
-    MESH_OT_cut_selected,
-    MESH_OT_copy_selected,
-    MESH_OT_paste_selected,
-    MESH_OT_angle_limited_bevel,
 ]
 
 
@@ -346,40 +335,16 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
 
-    bpy.types.Scene.mondo_bevel_direction = bpy.props.EnumProperty(
-        name="Direction",
-        items=AngleLimitedBevel.DIRECTION_ITEMS,
-        default='CONVEX'
-    )
-    bpy.types.Scene.mondo_bevel_angle = bpy.props.FloatProperty(
-        name="Angle",
-        description="Only bevel edges whose faces meet at more than this angle",
-        subtype='ANGLE',
-        default=math.radians(45.0),
-        min=0.0,
-        max=math.pi
-    )
     bpy.types.WindowManager.mondo_show_origin = bpy.props.BoolProperty(
         name="Set Object Origin",
         description="Show the origin placement tools",
         default=True
     )
 
+
 def unregister():
-    for prop in ("mondo_bevel_direction", "mondo_bevel_angle"):
-        if hasattr(bpy.types.Scene, prop):
-            delattr(bpy.types.Scene, prop)
     if hasattr(bpy.types.WindowManager, "mondo_show_origin"):
         delattr(bpy.types.WindowManager, "mondo_show_origin")
 
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
-
-
-if __name__ == "__main__":
-    try:
-        unregister()
-    except Exception as e:
-        print(f"Unregister error: {e}")
-
-    register()

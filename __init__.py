@@ -10,22 +10,30 @@ bl_info = {
     "category": "3D View",
 }
 
-from . import utilities, ui, MeshCopyAndPaste, TransformOrientationSync, SetClickedElementActive
+from . import (
+    ui,
+    MeshCopyAndPaste,
+    AngleLimitedBevel,
+    TransformOrientationSync,
+    TransformTools,
+)
+
+# Every feature module owns its classes/properties and exposes its own
+# register()/unregister(); this file just walks the list.
+_modules = (
+    ui,
+    MeshCopyAndPaste,
+    AngleLimitedBevel,
+    TransformOrientationSync,
+    TransformTools,
+)
+
 
 def register():
-    ui.register()
-    TransformOrientationSync.register()
-    SetClickedElementActive.register()
-    
+    for module in _modules:
+        module.register()
+
+
 def unregister():
-    ui.unregister()
-    TransformOrientationSync.unregister()
-    SetClickedElementActive.unregister()
-
-if __name__ == "__main__":
-    try:
-        unregister()
-    except Exception as e:
-        print(f"Unregister error: {e}")
-
-    register()
+    for module in reversed(_modules):
+        module.unregister()

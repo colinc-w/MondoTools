@@ -62,13 +62,16 @@ def set_origin(context, location):
     current_mode = obj.mode
     if current_mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
-    
-    # Set the 3D cursor to the desired location
-    context.scene.cursor.location = location
-    
-    # Set object origin to 3D cursor
+
+    # origin_set only works through the 3D cursor, so move it there and
+    # restore it afterwards — the user's cursor placement should survive
+    cursor = context.scene.cursor
+    saved_cursor_location = cursor.location.copy()
+
+    cursor.location = location
     bpy.ops.object.origin_set(type='ORIGIN_CURSOR', center='MEDIAN')
-    
+    cursor.location = saved_cursor_location
+
     # Restore previous mode
     if current_mode != 'OBJECT':
         bpy.ops.object.mode_set(mode=current_mode)
@@ -97,7 +100,7 @@ def calculate_bounds_and_center(obj):
 
 def set_origin_to_selection(context):
     obj = context.object
-    if obj.mode != 'EDIT':
+    if obj is None or obj.mode != 'EDIT':
         return {'CANCELLED'}
 
     # Get the active mesh

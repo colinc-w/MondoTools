@@ -91,3 +91,30 @@ class MESH_OT_angle_limited_bevel(bpy.types.Operator):
         # adjust) on the filtered selection
         bpy.ops.mesh.bevel('INVOKE_DEFAULT', affect='EDGES')
         return {'FINISHED'}
+
+
+def register():
+    bpy.utils.register_class(MESH_OT_angle_limited_bevel)
+
+    # Scene-level copies of the operator settings, so the panel remembers the
+    # last used direction/angle between clicks
+    bpy.types.Scene.mondo_bevel_direction = bpy.props.EnumProperty(
+        name="Direction",
+        items=DIRECTION_ITEMS,
+        default='CONVEX'
+    )
+    bpy.types.Scene.mondo_bevel_angle = bpy.props.FloatProperty(
+        name="Angle",
+        description="Only bevel edges whose faces meet at more than this angle",
+        subtype='ANGLE',
+        default=math.radians(45.0),
+        min=0.0,
+        max=math.pi
+    )
+
+
+def unregister():
+    for prop in ("mondo_bevel_direction", "mondo_bevel_angle"):
+        if hasattr(bpy.types.Scene, prop):
+            delattr(bpy.types.Scene, prop)
+    bpy.utils.unregister_class(MESH_OT_angle_limited_bevel)

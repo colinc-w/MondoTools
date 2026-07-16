@@ -1,40 +1,40 @@
-﻿import bpy
+import bpy
 
-class TransformOrientationSync:
-    @staticmethod
-    def sync_transform_orientations(scene):
-        # Ensure we have at least two custom orientations
-        if len(bpy.context.scene.transform_orientation_slots) < 2:
-            print("Error: Not enough transform orientation slots in this scene.")
-            return
 
-        # Get the transform orientation in slot 0 and slot 1
-        slot_0 = bpy.context.scene.transform_orientation_slots[0]
-        slot_1 = bpy.context.scene.transform_orientation_slots[1]
+def sync_transform_orientations(scene, depsgraph=None):
+    """Mirror the transform orientation in slot 0 onto slot 1.
 
-        # Copy transform orientation from slot 0 to slot 1
+    Runs after every depsgraph update, so it only writes when the slots
+    actually differ (a write here would itself trigger another update).
+    """
+    slots = scene.transform_orientation_slots
+    if len(slots) < 2:
+        return
+
+    slot_0, slot_1 = slots[0], slots[1]
+    if slot_1.type != slot_0.type:
         slot_1.type = slot_0.type
-        if slot_0.custom_orientation:
-            slot_1.custom_orientation = slot_0.custom_orientation
+    if slot_0.custom_orientation and slot_1.custom_orientation != slot_0.custom_orientation:
+        slot_1.custom_orientation = slot_0.custom_orientation
 
-def register():
-    if TransformOrientationSync.sync_transform_orientations not in bpy.app.handlers.depsgraph_update_post:
-        bpy.app.handlers.depsgraph_update_post.append(TransformOrientationSync.sync_transform_orientations)
-        print("TransformOrientationSync: Handler registered.")
 
-def unregister():
-    if TransformOrientationSync.sync_transform_orientations in bpy.app.handlers.depsgraph_update_post:
-        bpy.app.handlers.depsgraph_update_post.remove(TransformOrientationSync.sync_transform_orientations)
-        print("TransformOrientationSync: Handler unregistered.")
-
-# Handler for loading a new file to re-register
+# Handlers are cleared when a new .blend is loaded, so re-add ours afterwards.
+# @persistent keeps this function itself alive across file loads.
 @bpy.app.handlers.persistent
 def load_post_handler(dummy):
-    unregister()
-    register()
-    print("TransformOrientationSync: Re-registered handler after loading new file.")
+    if sync_transform_orientations not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(sync_transform_orientations)
 
-# Register the handler
-register()
-bpy.app.handlers.load_post.append(load_post_handler)
 
+def register():
+    if sync_transform_orientations not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(sync_transform_orientations)
+    if load_post_handler not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(load_post_handler)
+
+
+def unregister():
+    if sync_transform_orientations in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(sync_transform_orientations)
+    if load_post_handler in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(load_post_handler)
