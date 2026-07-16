@@ -1,6 +1,8 @@
 # MondoTools
 
-A Blender add-on that collects everyday hard-surface modeling utilities into one **Mondo** tab in the 3D View sidebar (press `N` to open the sidebar).
+A Blender add-on that enables some Modo-inspired features in the Blender workflow. Most notably: Nimble gizmo placement similar to Modo's, allowing you to snap the gizmo to any element without modifying your selection, and a one-click face weighting solution that is both better and easier to understand than Blender's native modifier.
+
+![The Mondo Tools sidebar panel](images/mondo_panel.jpg)
 
 ## Installation
 
@@ -13,16 +15,25 @@ Requires Blender 4.0 or newer.
 ## The Tools
 
 ### Face Weight Normals
-One click sets up clean face-weighted shading on the active object: it applies smooth shading with hard edges preserved, and adds a custom geometry-nodes modifier that points vertex normals at the largest surrounding faces. Unlike Blender's stock Weighted Normal modifier, coplanar faces are summed and compete **as a group** by total area, so a large flat region wins over a big single polygon even when it's cut into small pieces. Press `F9` after clicking to adjust:
+
+![Face Weight Normals modifier panel](images/faceweight_options.jpg)
+![Face Weight Normals before and after](images/FWN_baseline.jpg)
+![Face Weight Normals before and after](images/FWN_compare.jpg)
+
+One click sets up clean face-weighted shading on the active object: it applies smooth shading with hard edges preserved, and adds a custom geometry-nodes modifier that points vertex normals at the largest surrounding faces. Unlike Blender's stock Weighted Normal modifier, coplanar faces are summed and compete **as a group** by total area, so a large flat region wins over a big single polygon even when it's cut into small pieces. Saves as a geometry node graph, so weighted normals transfer to files without the add-on installed.
 
 - **Angle** — edges sharper than this split the shading.
 - **Face Influence** — how strongly the dominant faces take over the normal.
 - **Sum Coplanar Faces** — turn off for the classic "largest single face wins" behavior.
 
 ### Angle Limited Bevel
+
 Bevels only the edges that matter. Select some geometry, choose an angle limit and whether you want **Convex** (outward) or **Concave** (inward) corners, and click the button — the selection is filtered down to qualifying edges and Blender's interactive bevel starts on just those. Drag to set the width, then fine-tune in the `F9` panel as usual.
 
 ### Set Object Origin
+
+![Set Object Origin buttons](images/set-object-origin.png)
+
 A grid of one-click origin placements based on the object's bounding box: **Max/Min/Center** along X and Z, a separate row for Y, plus:
 
 - **Origin to Selected** — in Edit Mode, moves the origin to the median of the selected geometry.
@@ -32,9 +43,13 @@ A grid of one-click origin placements based on the object's bounding box: **Max/
 The section header collapses if you want it out of the way.
 
 ### Cut / Copy / Paste Mesh
+
 A geometry clipboard for Edit Mode. Copy (or cut) the selected verts/edges/faces from one mesh, enter Edit Mode on another object, and paste — the new geometry arrives selected and ready to move. Great for moving details between objects without leaving Edit Mode.
 
 ### Set Transform / Set + Align Transform
+
+![Gizmo snapped and aligned to a clicked face](images/set-align-transform.png)
+
 Click-to-place working axes. Arm the tool, then click anywhere on your model:
 
 - **Set Transform** places the 3D cursor snapped to the nearest vertex, edge midpoint, or face center, and sets the pivot to the cursor.
@@ -54,3 +69,11 @@ Developer convenience: reloads all MondoTools modules from disk without restarti
 ## License
 
 See [LICENSE](LICENSE).
+
+## Connect
+
+<p align="left">
+  <a href="https://www.linkedin.com/in/colin-c-967bb2165/"><img src="images/Icons/Linkedin_Low.png" alt="LinkedIn" width="50" height="50"></a>
+  <a href="https://colincw.artstation.com/"><img src="images/Icons/Artstation_Low.png" alt="ArtStation" width="50" height="50"></a>
+  <a href="https://bsky.app/profile/lechooga.bsky.social"><img src="images/Icons/BlueSky_Low.png" alt="BlueSky" width="50" height="50"></a>
+</p>

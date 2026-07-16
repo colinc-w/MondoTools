@@ -46,6 +46,30 @@ def _event_in_region(region, event):
             and region.y <= event.mouse_y < region.y + region.height)
 
 
+def _visible_ray_cast(context, ray_origin, ray_direction):
+    """scene.ray_cast that ignores objects hidden in this viewport.
+
+    The scene BVH can include objects the viewport doesn't show — most
+    notably everything isolated away by local view (/) — so a straight
+    ray_cast can land on an invisible object and swallow the click. Step
+    just past any hit whose object isn't visible in this viewport and cast
+    again. Returns the same tuple as Scene.ray_cast.
+    """
+    depsgraph = context.evaluated_depsgraph_get()
+    viewport = context.space_data
+    origin = ray_origin
+    for _ in range(64):  # sanity bound on stacked invisible surfaces
+        hit = context.scene.ray_cast(depsgraph, origin, ray_direction)
+        result, location, _, _, hit_obj, _ = hit
+        if not result:
+            return hit
+        if hit_obj.original.visible_get(view_layer=context.view_layer,
+                                        viewport=viewport):
+            return hit
+        origin = location + ray_direction * 1e-4
+    return False, Vector(_ZERO), Vector(_ZERO), -1, None, None
+
+
 def _screen_dist_fn(region, rv3d, mouse_co):
     """Distance in pixels from the click to a world-space point."""
     def screen_dist(world_co):
@@ -78,11 +102,10 @@ def _candidate_elements(bm, region, rv3d, mouse_co, context, obj=None, hit_face_
     elif context.space_data.shading.show_xray:
         return bm.verts, bm.edges, bm.faces, None
     else:
-        depsgraph = context.evaluated_depsgraph_get()
         ray_origin = region_2d_to_origin_3d(region, rv3d, mouse_co)
         ray_direction = region_2d_to_vector_3d(region, rv3d, mouse_co)
-        result, location, _, face_index, hit_obj, _ = context.scene.ray_cast(
-            depsgraph, ray_origin, ray_direction
+        result, location, _, face_index, hit_obj, _ = _visible_ray_cast(
+            context, ray_origin, ray_direction
         )
         target_obj = obj if obj is not None else context.active_object
         if not result or hit_obj.original != target_obj:
@@ -548,9 +571,8 @@ class MONDO_OT_set_transform_align(bpy.types.Operator):
             if context.mode == 'OBJECT':
                 ray_origin = region_2d_to_origin_3d(self.region, self.rv3d, mouse_co)
                 ray_direction = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
-                depsgraph = context.evaluated_depsgraph_get()
-                result, location, normal, face_index, hit_obj, _ = context.scene.ray_cast(
-                    depsgraph, ray_origin, ray_direction
+                result, location, normal, face_index, hit_obj, _ = _visible_ray_cast(
+                    context, ray_origin, ray_direction
                 )
                 if not result:
                     return miss
@@ -662,9 +684,8 @@ class MONDO_OT_set_transform_no_align(bpy.types.Operator):
             if context.mode == 'OBJECT':
                 ray_origin = region_2d_to_origin_3d(self.region, self.rv3d, mouse_co)
                 ray_direction = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
-                depsgraph = context.evaluated_depsgraph_get()
-                result, location, normal, face_index, hit_obj, _ = context.scene.ray_cast(
-                    depsgraph, ray_origin, ray_direction
+                result, location, normal, face_index, hit_obj, _ = _visible_ray_cast(
+                    context, ray_origin, ray_direction
                 )
                 if not result:
                     return miss

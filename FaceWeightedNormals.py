@@ -4,8 +4,12 @@ import bpy
 
 from . import utilities
 
-FWN_GROUP_NAME = "MT Face Weighted Normals"
-FWN_MODIFIER_NAME = "FWN Coplanar"
+FWN_GROUP_NAME = "Mondo Face Weighted Normals"
+FWN_MODIFIER_NAME = "Mondo FWN"
+
+# Names used by older addon versions, still present in saved .blend files
+_LEGACY_GROUP_NAME = "MT Face Weighted Normals"
+_LEGACY_MODIFIER_NAME = "FWN Coplanar"
 
 # Bump whenever the generated node graph changes; a cached group whose marker
 # doesn't match is rebuilt on the next button click
@@ -411,6 +415,11 @@ def _group_is_current(ng):
 
 
 def ensure_fwn_node_group():
+    # A group saved under the old name is by definition a stale build
+    legacy = bpy.data.node_groups.get(_LEGACY_GROUP_NAME)
+    if legacy is not None:
+        bpy.data.node_groups.remove(legacy)
+
     ng = bpy.data.node_groups.get(FWN_GROUP_NAME)
     if ng is not None and not _group_is_current(ng):
         # Stale build from an older addon version — replace it
@@ -430,6 +439,11 @@ def add_fwn_modifier(obj, angle_radians=math.radians(60.0), face_influence=1.0,
     """
     ng = ensure_fwn_node_group()
     mod = obj.modifiers.get(FWN_MODIFIER_NAME)
+    if mod is None:
+        # Pick up a modifier added by an older addon version under the old name
+        mod = obj.modifiers.get(_LEGACY_MODIFIER_NAME)
+        if mod is not None:
+            mod.name = FWN_MODIFIER_NAME
     if mod is not None and (mod.type != 'NODES' or mod.node_group is not ng):
         obj.modifiers.remove(mod)
         mod = None
