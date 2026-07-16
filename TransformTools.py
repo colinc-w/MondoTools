@@ -40,6 +40,23 @@ def _disarm_tool(context):
         context.area.tag_redraw()
 
 
+def _ensure_gizmo_visible(context):
+    """Show the gizmo after a successful pick.
+
+    Drop Transform may have hidden it, and a freshly placed transform is
+    meant to be used with the gizmo. If no object gizmo type is active,
+    default to move + scale so something actually appears.
+    """
+    space = context.space_data
+    if space is None or space.type != 'VIEW_3D':
+        return
+    space.show_gizmo = True
+    if not (space.show_gizmo_object_translate or space.show_gizmo_object_rotate
+            or space.show_gizmo_object_scale):
+        space.show_gizmo_object_translate = True
+        space.show_gizmo_object_scale = True
+
+
 def _event_in_region(region, event):
     """True when the event's window position lies inside the given region."""
     return (region.x <= event.mouse_x < region.x + region.width
@@ -551,6 +568,7 @@ class MONDO_OT_set_transform_align(bpy.types.Operator):
         if (self._finish is not None and event.type == 'LEFTMOUSE'
                 and event.value == 'RELEASE'):
             _disarm_tool(context)
+            _ensure_gizmo_visible(context)
             return self._finish
 
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
@@ -669,6 +687,7 @@ class MONDO_OT_set_transform_no_align(bpy.types.Operator):
         if (self._finish is not None and event.type == 'LEFTMOUSE'
                 and event.value == 'RELEASE'):
             _disarm_tool(context)
+            _ensure_gizmo_visible(context)
             return self._finish
 
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':

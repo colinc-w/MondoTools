@@ -12,6 +12,28 @@ A Blender add-on that enables some Modo-inspired features in the Blender workflo
 
 Requires Blender 4.0 or newer.
 
+### Installation Options
+
+MondoTools installs **no keybindings by default** — nothing about your keymap changes. Two opt-in hotkey groups live in **Edit > Preferences > Add-ons > Mondo Tools**, and both take effect immediately, no restart needed.
+
+**Modo-style selection switching** — `1` for verts, `2` for edges, `3` for faces, `5` for Object Mode, each landing with the circle select tool with a very small size to simulate Modo's drag selection. On curves and other non-mesh editable objects, `1` enters Edit Mode and `5` returns to Object Mode.
+
+The tool switching itself is a shared sub-option (on by default): when enabled, `Q` and the mode keys force the Modo-style tool — circle select in Edit Mode, tweak select in Object Mode — at the circle size you set (default 3; 0 leaves the tool's size alone). Turn it off and MondoTools never touches your active tool.
+
+**Modo-style gizmo controls:**
+
+- `Q` — drop the gizmo and restore the default state: pivot back to Median Point, orientation back to Local, gizmo hidden (plus circle select, when the shared sub-option above is on).
+- `W` — show the move + scale gizmo.
+- `E` — show the rotate gizmo.
+- `R` — instant scale
+- `Ctrl+W` / `Ctrl+E` — the Blender-style alternative: auto-activate the **Move** / **Rotate** tool. The gizmo belongs to the active tool (and you can drag anywhere in the viewport to transform), instead of the passive viewport gizmos the plain keys show.
+
+While a group is enabled it overrides Blender's defaults for those keys in the 3D View; untick the box to get them back instantly.
+
+Set Transform and Set + Align Transform deliberately ship without shortcuts — right-click either button in the Mondo panel and choose **Assign Shortcut** to put them wherever you like.
+
+![Installation options](images/InstallationOptions.jpg)
+
 ## The Tools
 
 ### Face Weight Normals
@@ -32,8 +54,6 @@ Bevels only the edges that matter. Select some geometry, choose an angle limit a
 
 ### Set Object Origin
 
-![Set Object Origin buttons](images/set-object-origin.png)
-
 A grid of one-click origin placements based on the object's bounding box: **Max/Min/Center** along X and Z, a separate row for Y, plus:
 
 - **Origin to Selected** — in Edit Mode, moves the origin to the median of the selected geometry.
@@ -48,14 +68,14 @@ A geometry clipboard for Edit Mode. Copy (or cut) the selected verts/edges/faces
 
 ### Set Transform / Set + Align Transform
 
-![Gizmo snapped and aligned to a clicked face](images/set-align-transform.png)
-
 Click-to-place working axes. Arm the tool, then click anywhere on your model:
 
 - **Set Transform** places the 3D cursor snapped to the nearest vertex, edge midpoint, or face center, and sets the pivot to the cursor.
 - **Set + Align Transform** does the same and also aligns the transform orientation to the surface you clicked — so your gizmo sits flat on an angled face, or runs along an edge.
 
 After a click, `F9` opens a rich set of options: snap target (vertex/edge/face/exact surface point), which element the orientation reads from, which direction becomes the gizmo's Z axis, twist anchoring (world, edge, longest edge, view), flipping, and 90° steps. In Object Mode it works on whole objects (Alt-click to target unselected ones); in Edit Mode, Alt-click searches every object you're editing. Right-click or `Esc` disarms the tool.
+
+When you're done working with the aligned axes, **Drop Transform** puts everything back to a standard state in one click: pivot returns to Median Point, orientation to Local, and the gizmo is hidden. Using Set or Set + Align Transform again re-shows the gizmo automatically.
 
 The add-on also quietly mirrors your first transform-orientation slot to the second one, so orientation-switching pie menus and scripts always see a consistent pair.
 

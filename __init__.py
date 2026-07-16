@@ -16,16 +16,21 @@ from . import (
     AngleLimitedBevel,
     TransformOrientationSync,
     TransformTools,
+    preferences,
+    GizmoControl,
 )
 
 # Every feature module owns its classes/properties and exposes its own
-# register()/unregister(); this file just walks the list.
+# register()/unregister(); this file just walks the list. preferences must
+# come before GizmoControl, whose register() reads the saved hotkey toggles.
 _modules = (
     ui,
     MeshCopyAndPaste,
     AngleLimitedBevel,
     TransformOrientationSync,
     TransformTools,
+    preferences,
+    GizmoControl,
 )
 
 

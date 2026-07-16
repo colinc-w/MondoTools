@@ -21,35 +21,24 @@ class MONDO_PT_main_panel(bpy.types.Panel):
         layout.operator("object.remove_sharp_face_attribute_add_modifiers", icon='MOD_NORMALEDIT')
         layout.operator("object.rename_with_child", icon='FONT_DATA')
 
-        layout.separator(factor=1)
+        layout.separator(factor=0.5)
 
         if obj and obj.type == 'MESH':
             scene = context.scene
-            col = layout.column(align=True)
-            op = col.operator("mesh.angle_limited_bevel",
-                              icon='MOD_BEVEL')
-            op.direction = scene.mondo_bevel_direction
-            op.angle = scene.mondo_bevel_angle
-            row = col.row(align=True)
-            row.prop(scene, "mondo_bevel_angle")
-            row.prop(scene, "mondo_bevel_direction", expand=True, icon_only=True)
-
-            layout.separator(factor=1)
-
-        if obj and obj.type == 'MESH':
             wm = context.window_manager
 
             # Collapsible origin section (skipping it also skips the
-            # per-redraw bounds calculation)
-            header = layout.row(align=True)
-            header.prop(wm, "mondo_show_origin",
-                        icon='TRIA_DOWN' if wm.mondo_show_origin else 'TRIA_RIGHT',
-                        text="Set Object Origin", emboss=False)
+            # per-redraw bounds calculation). Header and button grid share
+            # one aligned column: separate sub-layouts would get the panel's
+            # default vertical spacing between them, which reads as padding
+            # around the flyout.
+            col = layout.column(align=True)
+            col.prop(wm, "mondo_show_origin",
+                     icon='TRIA_DOWN' if wm.mondo_show_origin else 'TRIA_RIGHT',
+                     text="Set Object Origin", emboss=False)
 
             if wm.mondo_show_origin:
                 bounds_min, bounds_max, center = utilities.calculate_bounds_and_center(obj)
-
-                col = layout.column(align=True)
 
                 # Top row
                 row = col.row(align=True)
@@ -93,7 +82,7 @@ class MONDO_PT_main_panel(bpy.types.Panel):
                 min_xz_op.location = (bounds_min[0], obj.location.y, bounds_min[2])
                 min_xz_op.axis = 'XZ'
 
-                col.separator(factor=1.5)
+                col.separator(factor=1.0)
 
                 # Separate row for Y-axis controls
                 row = col.row(align=True)
@@ -109,16 +98,26 @@ class MONDO_PT_main_panel(bpy.types.Panel):
                 max_y_op.location = (obj.location.x, bounds_max[1], obj.location.z)
                 max_y_op.axis = 'Y'
 
-                col.separator(factor=2.0)
-                row = col.row(align=True)
-                row.operator("object.set_origin_to_selection", text="Origin to Selected")
-
                 col.separator(factor=1.0)
                 row = col.row(align=True)
-                row.operator("object.origin_to_world_zero", text="Origin to World Zero")
+                row.operator("object.set_origin_to_selection", text="To Selected",
+                             icon='OBJECT_ORIGIN')
+                row.operator("object.origin_to_world_zero", text="To World Zero",
+                             icon='OBJECT_ORIGIN')
+
+            layout.separator(factor=0.5)
 
             col = layout.column(align=True)
-            col.separator(factor=2.0)
+            op = col.operator("mesh.angle_limited_bevel",
+                              icon='MOD_BEVEL')
+            op.direction = scene.mondo_bevel_direction
+            op.angle = scene.mondo_bevel_angle
+            row = col.row(align=True)
+            row.prop(scene, "mondo_bevel_angle")
+            row.prop(scene, "mondo_bevel_direction", expand=True, icon_only=True)
+
+            col = layout.column(align=True)
+            col.separator(factor=1.0)
 
             # Row for Cut, Copy, and Paste buttons
             row = col.row(align=True)
@@ -132,6 +131,8 @@ class MONDO_PT_main_panel(bpy.types.Panel):
                          icon='ORIENTATION_NORMAL', depress=(wm.mondo_interactive_running == 'align'))
             row.operator("mesh.set_transform_no_align", text="Set Transform",
                          icon='ORIENTATION_LOCAL', depress=(wm.mondo_interactive_running == 'no_align'))
+            row = col.row(align=True)
+            row.operator("mondo.drop_transform", text="Drop Transform", icon='PIVOT_MEDIAN')
 
         else:
             layout.label(text="Select a mesh object.")
@@ -149,6 +150,16 @@ class OBJECT_OT_ReloadAddon(bpy.types.Operator):
     def execute(self, context):
         addon_name = __package__  # 'MondoToolsRepo'
 
+        # addon_disable discards the addon's preference values along with its
+        # entry, so snapshot them now and restore after the re-enable
+        saved_prefs = {}
+        addon = context.preferences.addons.get(addon_name)
+        if addon is not None:
+            for prop in addon.preferences.bl_rna.properties:
+                if not prop.is_readonly:
+                    saved_prefs[prop.identifier] = getattr(
+                        addon.preferences, prop.identifier)
+
         def do_reload():
             # Purge every cached submodule so Python re-reads from disk.
             # Without this, addon_enable hits sys.modules and uses stale bytecode.
@@ -156,6 +167,13 @@ class OBJECT_OT_ReloadAddon(bpy.types.Operator):
             for name in cached:
                 del sys.modules[name]
             bpy.ops.preferences.addon_enable(module=addon_name)
+
+            addon = bpy.context.preferences.addons.get(addon_name)
+            if addon is not None:
+                for key, value in saved_prefs.items():
+                    # setattr fires the prefs update callbacks, re-applying
+                    # any opt-in keymaps
+                    setattr(addon.preferences, key, value)
             return None  # don't repeat
 
         # Disable first (unregisters all classes), then purge + re-enable on
