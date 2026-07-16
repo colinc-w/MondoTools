@@ -73,7 +73,7 @@ See [LICENSE](LICENSE).
 ## Connect
 
 <p align="left">
-  <a href="https://www.linkedin.com/in/colin-c-967bb2165/"><img src="images/Icons/Linkedin_Low.png" alt="LinkedIn" width="50" height="50"></a>
-  <a href="https://colincw.artstation.com/"><img src="images/Icons/Artstation_Low.png" alt="ArtStation" width="50" height="50"></a>
+  <a href="https://www.linkedin.com/in/colin-c-967bb2165/"><img src="images/Icons/LinkedIn_Low.png" alt="LinkedIn" width="50" height="50"></a>
+  <a href="https://colincw.artstation.com/"><img src="images/Icons/Artstation_low.png" alt="ArtStation" width="50" height="50"></a>
   <a href="https://bsky.app/profile/lechooga.bsky.social"><img src="images/Icons/BlueSky_Low.png" alt="BlueSky" width="50" height="50"></a>
 </p>
