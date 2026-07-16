@@ -1,9 +1,14 @@
 import bpy
 import math
+import os
 import sys
 from . import utilities
 from . import FaceWeightedNormals
 from .utilities import set_origin, set_origin_to_selection
+
+# The Reload Addon developer button only exists when running from a git
+# checkout; release zips carry no .git folder, so users never see it
+_DEV_MODE = os.path.isdir(os.path.join(os.path.dirname(__file__), ".git"))
 
 
 class MONDO_PT_main_panel(bpy.types.Panel):
@@ -137,8 +142,9 @@ class MONDO_PT_main_panel(bpy.types.Panel):
         else:
             layout.label(text="Select a mesh object.")
 
-        layout.separator(factor=1.5)
-        layout.operator("object.reload_mondo_tools", icon='FILE_REFRESH', text="Reload Addon")
+        if _DEV_MODE:
+            layout.separator(factor=1.5)
+            layout.operator("object.reload_mondo_tools", icon='FILE_REFRESH', text="Reload Addon")
 
 
 class OBJECT_OT_ReloadAddon(bpy.types.Operator):
@@ -339,7 +345,6 @@ class OBJECT_OT_rename_with_child(bpy.types.Operator):
 
 
 classes = [
-    OBJECT_OT_ReloadAddon,
     MONDO_OT_face_weighted_normals,
     MONDO_PT_main_panel,
     OBJECT_OT_SetOrigin,
@@ -347,6 +352,10 @@ classes = [
     OBJECT_OT_OriginToWorldZero,
     OBJECT_OT_rename_with_child,
 ]
+if _DEV_MODE:
+    # Keep the reload operator out of release builds entirely, so it doesn't
+    # even show up in operator search
+    classes.append(OBJECT_OT_ReloadAddon)
 
 
 def register():

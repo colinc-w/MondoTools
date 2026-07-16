@@ -80,7 +80,7 @@ When you're done working with the aligned axes, **Drop Transform** puts everythi
 The add-on also quietly mirrors your first transform-orientation slot to the second one, so orientation-switching pie menus and scripts always see a consistent pair.
 
 ### Reload Addon
-Developer convenience: reloads all MondoTools modules from disk without restarting Blender.
+Developer convenience: reloads all MondoTools modules from disk without restarting Blender. Only appears when the addon is running from a git checkout — installed releases don't show it.
 
 ## Scripts folder
 
