@@ -4,6 +4,7 @@ import os
 import sys
 from . import utilities
 from . import FaceWeightedNormals
+from . import MeshCleanup
 from .utilities import set_origin, set_origin_to_selection
 
 # The Reload Addon developer button only exists when running from a git
@@ -129,6 +130,10 @@ class MONDO_PT_main_panel(bpy.types.Panel):
             row.operator("mesh.cut_selected", text="Cut Mesh", icon='PASTEFLIPUP')
             row.operator("mesh.copy_selected", text="Copy Mesh", icon='COPYDOWN')
             row.operator("mesh.paste_selected", text="Paste Mesh", icon='PASTEDOWN')
+            row = col.row(align=True)
+            row.operator("mesh.mondo_reflect", text="Reflect", icon='MOD_MIRROR',
+                         depress=(wm.mondo_interactive_running == 'reflect'))
+            MeshCleanup.draw_button(col, context)
 
             col.separator(factor=1.5)
             row = col.row(align=True)

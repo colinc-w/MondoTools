@@ -30,7 +30,7 @@ def _activate_tool(context, name):
 
 def _modo_tool_switching(context):
     """True when MondoTools keys should also force the Modo-style tool
-    (circle select in edit modes, tweak select in Object Mode). Off means
+    (circle select in edit modes, box select in Object Mode). Off means
     the user's active tool is never touched."""
     addon = context.preferences.addons.get(__package__)
     return addon is None or addon.preferences.force_circle_select
@@ -115,7 +115,9 @@ class MONDO_OT_mode_switch(bpy.types.Operator):
             if obj is not None and obj.mode != 'OBJECT':
                 bpy.ops.object.mode_set(mode='OBJECT')
             if _modo_tool_switching(context):
-                _activate_tool(context, "builtin.select")
+                # Box select, not Tweak: click still selects, but a drag
+                # box-selects instead of moving objects (gizmo-only moves)
+                _activate_tool(context, "builtin.select_box")
             return {'FINISHED'}
 
         if obj is None:

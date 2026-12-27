@@ -13,24 +13,31 @@ bl_info = {
 from . import (
     ui,
     MeshCopyAndPaste,
+    MeshCleanup,
     AngleLimitedBevel,
     TransformOrientationSync,
     TransformTools,
+    Reflect,
     preferences,
     GizmoControl,
+    SelectionTools,
 )
 
 # Every feature module owns its classes/properties and exposes its own
 # register()/unregister(); this file just walks the list. preferences must
-# come before GizmoControl, whose register() reads the saved hotkey toggles.
+# come before GizmoControl and SelectionTools, whose register() reads the
+# saved hotkey toggles.
 _modules = (
     ui,
     MeshCopyAndPaste,
+    MeshCleanup,
     AngleLimitedBevel,
     TransformOrientationSync,
     TransformTools,
+    Reflect,
     preferences,
     GizmoControl,
+    SelectionTools,
 )
 
 

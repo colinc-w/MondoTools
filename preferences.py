@@ -1,6 +1,6 @@
 import bpy
 
-from . import GizmoControl
+from . import GizmoControl, SelectionTools
 
 
 def _update_gizmo_hotkeys(self, context):
@@ -9,6 +9,13 @@ def _update_gizmo_hotkeys(self, context):
     GizmoControl.disable_gizmo_keys()
     if self.enable_gizmo_hotkeys:
         GizmoControl.enable_gizmo_keys()
+
+
+def _update_selection_hotkeys(self, context):
+    if self.enable_selection_hotkeys:
+        SelectionTools.enable_selection_keys()
+    else:
+        SelectionTools.disable_selection_keys()
 
 
 def _update_mode_switch_hotkeys(self, context):
@@ -36,7 +43,8 @@ class MondoToolsPreferences(bpy.types.AddonPreferences):
     force_circle_select: bpy.props.BoolProperty(
         name="Keys also switch the active tool (Modo-style selection)",
         description="Q and the mode switch keys force the Modo-style tool: "
-                    "circle select in Edit Mode, tweak select in Object Mode. "
+                    "circle select in Edit Mode, box select in Object Mode "
+                    "(click selects, drag never moves objects). "
                     "Disable to leave the user's active tool untouched. The "
                     "Drop Transform panel button never switches tools",
         default=True,
@@ -59,6 +67,15 @@ class MondoToolsPreferences(bpy.types.AddonPreferences):
         default=False,
         update=_update_mode_switch_hotkeys,
     )
+    enable_selection_hotkeys: bpy.props.BoolProperty(
+        name="Selection keys — double-click: loop (Edge) / connected (Vert, Face); Shift adds, Ctrl removes",
+        description="In mesh Edit Mode, double-click selects the edge loop in "
+                    "Edge mode or the whole connected island in Vertex/Face "
+                    "mode; Shift+double-click adds it, Ctrl+double-click "
+                    "removes it. Overrides Blender's double-click loop select",
+        default=False,
+        update=_update_selection_hotkeys,
+    )
 
     def draw(self, context):
         layout = self.layout
@@ -66,6 +83,7 @@ class MondoToolsPreferences(bpy.types.AddonPreferences):
         box.label(text="Optional Hotkeys (all off by default):")
         box.prop(self, "enable_gizmo_hotkeys")
         box.prop(self, "enable_mode_switch_hotkeys")
+        box.prop(self, "enable_selection_hotkeys")
 
         # Shared by both hotkey groups, so only meaningful when one is on
         sub = box.column()

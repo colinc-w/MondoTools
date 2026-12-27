@@ -1,8 +1,12 @@
 import bpy
 import bmesh
+import numpy as np
 from math import radians
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 from bpy_extras.view3d_utils import region_2d_to_vector_3d, region_2d_to_origin_3d, location_3d_to_region_2d
+
+from . import PickPreview
 
 
 # ---------------------------------------------------------------------------
@@ -18,6 +22,7 @@ _ZERO = (0.0, 0.0, 0.0)
 
 def _arm_tool(context, tag):
     global _gizmo_state
+    PickPreview.stop()  # another tool's, if we're taking over from it
     context.window_manager.mondo_interactive_running = tag
     space = context.space_data
     if _gizmo_state is None:  # switching tools keeps the original saved value
@@ -28,6 +33,7 @@ def _arm_tool(context, tag):
 
 def _disarm_tool(context):
     global _gizmo_state
+    PickPreview.stop()
     context.window_manager.mondo_interactive_running = ''
     if _gizmo_state is not None:
         space, value = _gizmo_state
@@ -63,7 +69,18 @@ def _event_in_region(region, event):
             and region.y <= event.mouse_y < region.y + region.height)
 
 
-def _visible_ray_cast(context, ray_origin, ray_direction):
+def _is_xray(space):
+    """True when the viewport shows through surfaces.
+
+    Wireframe has its own x-ray toggle, and in Material Preview / Rendered the
+    solid-mode flag can be left on without having any effect."""
+    shading = space.shading
+    if shading.type == 'WIREFRAME':
+        return shading.show_xray_wireframe
+    return shading.type == 'SOLID' and shading.show_xray
+
+
+def _visible_ray_cast(context, ray_origin, ray_direction, skip=None):
     """scene.ray_cast that ignores objects hidden in this viewport.
 
     The scene BVH can include objects the viewport doesn't show — most
@@ -71,6 +88,8 @@ def _visible_ray_cast(context, ray_origin, ray_direction):
     ray_cast can land on an invisible object and swallow the click. Step
     just past any hit whose object isn't visible in this viewport and cast
     again. Returns the same tuple as Scene.ray_cast.
+
+    skip - optional function given such a tuple; True steps past that hit too.
     """
     depsgraph = context.evaluated_depsgraph_get()
     viewport = context.space_data
@@ -81,10 +100,192 @@ def _visible_ray_cast(context, ray_origin, ray_direction):
         if not result:
             return hit
         if hit_obj.original.visible_get(view_layer=context.view_layer,
-                                        viewport=viewport):
+                                        viewport=viewport) and not (skip and skip(hit)):
             return hit
         origin = location + ray_direction * 1e-4
     return False, Vector(_ZERO), Vector(_ZERO), -1, None, None
+
+
+def _edit_modifiers(obj):
+    """Modifiers whose result is shown while editing the object."""
+    return [m for m in obj.modifiers if m.show_viewport and m.show_in_editmode]
+
+
+def _is_modifier_copy(obj, bm, center, local_co, face_index):
+    """True when a hit on an Edit Mode object's evaluated mesh is on geometry
+    duplicated by a modifier, rather than on the surface being edited."""
+    modifiers = _edit_modifiers(obj)
+    # Mirror and Array append their copies after the original faces
+    if all(m.type in {'MIRROR', 'ARRAY'} for m in modifiers):
+        return face_index >= len(bm.faces)
+    # Anything else reshuffles the faces, but a mirrored half is still
+    # recognisable by being on the other side of the mirror plane
+    return any(m.use_axis[axis] and local_co[axis] * center[axis] < 0.0
+               for m in modifiers if m.type == 'MIRROR' and m.mirror_object is None
+               for axis in range(3))
+
+
+def _scene_occluders(context):
+    """Everything besides the edit cages that can block a ray in Edit Mode, as
+    ([(object, matrix, show object, BVHTree or None)], world bounds min, world
+    bounds max)."""
+    entries, lows, highs = [], [], []
+    depsgraph = context.evaluated_depsgraph_get()
+    for inst in depsgraph.object_instances:
+        obj = inst.object
+        if obj.type not in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META'}:
+            continue
+        original = obj.original
+        editing = original.type == 'MESH' and original.mode == 'EDIT'
+        if editing and not inst.is_instance and not _edit_modifiers(original):
+            continue  # fully covered by its cage
+        matrix = inst.matrix_world.copy()
+        bvh = None
+        corners = np.array([(matrix @ Vector(c))[:] for c in obj.bound_box])
+        if editing:
+            # Object.ray_cast and bound_box only know the unmodified mesh here
+            bvh = BVHTree.FromObject(original, depsgraph)
+            corners = np.array([[-np.inf] * 3, [np.inf] * 3])
+        entries.append((original, matrix,
+                        inst.parent.original if inst.is_instance else original, bvh))
+        lows.append(corners.min(axis=0) - 1e-4)
+        highs.append(corners.max(axis=0) + 1e-4)
+    return entries, np.array(lows).reshape(-1, 3), np.array(highs).reshape(-1, 3)
+
+
+def _object_caster(context):
+    """Return cast(origin, direction, solid_only=False), which finds the first
+    surface along a world-space ray as (object, face index, location) or None.
+
+    solid_only ignores objects displayed as wire or bounds, which can be seen
+    through."""
+    def see_through(hit):
+        return hit[4].display_type in {'WIRE', 'BOUNDS'}
+
+    def cast(origin, direction, solid_only=False):
+        result, location, _, face_index, hit_obj, _ = _visible_ray_cast(
+            context, origin, direction, see_through if solid_only else None)
+        return (hit_obj.original, face_index, location) if result else None
+
+    return cast
+
+
+def _edit_caster(context):
+    """Like _object_caster, for Edit Mode.
+
+    Meshes being edited are tested by their actual edit geometry: the evaluated
+    mesh's face indices don't match it once modifiers are involved, and e.g.
+    Solidify would bury it. Modifier copies still block the ray, with a face
+    index of -1. Scene.ray_cast isn't used because recent Blender versions are
+    slow at it when the scene has a dense mesh in Edit Mode.
+    """
+    depsgraph = context.evaluated_depsgraph_get()
+    viewport = context.space_data
+    cages = {}
+    for obj in context.objects_in_mode:
+        if obj.type == 'MESH':
+            bm = bmesh.from_edit_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            cages[obj.name] = (obj, bm, *PickPreview.cached_cage(bm, obj))
+    entries, lows, highs = PickPreview.cached('occluders', lambda: _scene_occluders(context))
+
+    def ray_cast(matrix, origin, direction, local_cast, skip):
+        """First (location, distance, face index) not skipped, world space."""
+        inverse = matrix.inverted_safe()
+        local_dir = (inverse.to_3x3() @ direction).normalized()
+        start = inverse @ origin
+        for _ in range(64):  # sanity bound on stacked skipped surfaces
+            location, face_index = local_cast(start, local_dir)
+            if location is None:
+                return None
+            if not skip(location, face_index):
+                world = matrix @ location
+                return world, (world - origin).length, face_index
+            start = location + local_dir * 1e-4
+        return None
+
+    def in_path(origin, direction):
+        """Indices of occluders whose bounds the ray passes through."""
+        if not entries:
+            return ()
+        d = np.array(direction, dtype=np.float64)
+        d[np.abs(d) < 1e-12] = 1e-12
+        t1, t2 = (lows - origin) / d, (highs - origin) / d
+        enter = np.minimum(t1, t2).max(axis=1)
+        leave = np.maximum(t1, t2).min(axis=1)
+        return np.nonzero((leave >= enter) & (leave >= 0.0))[0]
+
+    def cast(origin, direction, solid_only=False):
+        best, best_dist = None, float('inf')
+
+        for obj, bm, bvh, _ in cages.values():
+            def local_cast(start, local_dir):
+                location, _, face_index, _ = bvh.ray_cast(start, local_dir)
+                return location, face_index
+
+            hit = ray_cast(obj.matrix_world, origin, direction, local_cast,
+                           lambda _, face_index: bm.faces[face_index].hide)
+            if hit is not None and hit[1] < best_dist:
+                best, best_dist = (obj, hit[2], hit[0]), hit[1]
+
+        for i in in_path(origin, direction):
+            obj, matrix, shown_by, tree = entries[i]
+            if not shown_by.visible_get(view_layer=context.view_layer, viewport=viewport):
+                continue
+            if solid_only and obj.display_type in {'WIRE', 'BOUNDS'}:
+                continue
+            evaluated = obj.evaluated_get(depsgraph)
+            # An instance of an edited object is a separate thing in the scene
+            cage = cages.get(obj.name) if matrix == obj.matrix_world else None
+
+            def local_cast(start, local_dir):
+                if tree is not None:
+                    location, _, face_index, _ = tree.ray_cast(start, local_dir)
+                    return location, face_index
+                try:
+                    found, location, _, face_index = evaluated.ray_cast(start, local_dir)
+                except RuntimeError:  # e.g. a curve without any surface
+                    return None, -1
+                return (location if found else None), face_index
+
+            hit = ray_cast(matrix, origin, direction, local_cast,
+                           lambda location, face_index: cage is not None
+                           and not _is_modifier_copy(obj, cage[1], cage[3], location, face_index))
+            if hit is not None and hit[1] < best_dist:
+                best, best_dist = (obj, -1 if obj.name in cages else hit[2], hit[0]), hit[1]
+        return best
+
+    return cast
+
+
+def _surface_caster(context):
+    return _edit_caster(context) if context.mode == 'EDIT_MESH' else _object_caster(context)
+
+
+def _occlusion_test(cast, obj, region, rv3d, mouse_co):
+    """Return visible(world_co, face_indices): whether a point on obj can be
+    seen, where face_indices are the faces it belongs to."""
+    view_origin = region_2d_to_origin_3d(region, rv3d, mouse_co)
+    view_dir = region_2d_to_vector_3d(region, rv3d, mouse_co)
+
+    def visible(world_co, face_indices):
+        if rv3d.is_perspective:
+            origin = view_origin
+            direction = (world_co - origin).normalized()
+        else:
+            direction = view_dir
+            origin = world_co - direction * (world_co - view_origin).dot(direction)
+        hit = cast(origin, direction, solid_only=True)
+        if hit is None:
+            return True
+        hit_obj, face_index, location = hit
+        # Rays aimed at a vert or edge land on one of its own faces
+        if hit_obj == obj and face_index in face_indices:
+            return True
+        depth = (world_co - origin).length
+        return (location - origin).length >= depth - 1e-5 * depth - 1e-4 * rv3d.view_distance
+
+    return visible
 
 
 def _screen_dist_fn(region, rv3d, mouse_co):
@@ -98,11 +299,12 @@ def _screen_dist_fn(region, rv3d, mouse_co):
 
 
 def _candidate_elements(bm, region, rv3d, mouse_co, context, obj=None, hit_face_index=None):
-    """Return (verts, edges, faces, hit_location) to search, or None on a miss.
+    """Return (verts, edges, faces, hit_location, hit_face) to search, or None
+    on a miss.
 
     With x-ray on the whole mesh is fair game. Otherwise a raycast narrows the
-    search to the face under the cursor plus its one-ring of neighbours, so
-    elements on the far side of the surface can't win.
+    search to the face under the cursor plus its one-ring of neighbours. Some
+    of those can still be out of sight, which is up to the caller to check.
 
     obj            – object whose mesh bm belongs to; used to validate the
                      internal raycast. Defaults to context.active_object.
@@ -116,17 +318,16 @@ def _candidate_elements(bm, region, rv3d, mouse_co, context, obj=None, hit_face_
         if not 0 <= hit_face_index < len(bm.faces):
             return None
         hit_face = bm.faces[hit_face_index]
-    elif context.space_data.shading.show_xray:
-        return bm.verts, bm.edges, bm.faces, None
+    elif _is_xray(context.space_data):
+        return bm.verts, bm.edges, bm.faces, None, None
     else:
         ray_origin = region_2d_to_origin_3d(region, rv3d, mouse_co)
         ray_direction = region_2d_to_vector_3d(region, rv3d, mouse_co)
-        result, location, _, face_index, hit_obj, _ = _visible_ray_cast(
-            context, ray_origin, ray_direction
-        )
+        hit = _surface_caster(context)(ray_origin, ray_direction)
         target_obj = obj if obj is not None else context.active_object
-        if not result or hit_obj.original != target_obj:
+        if hit is None or hit[0] != target_obj:
             return None
+        _, face_index, location = hit
         bm.faces.ensure_lookup_table()
         if not 0 <= face_index < len(bm.faces):
             return None
@@ -138,48 +339,80 @@ def _candidate_elements(bm, region, rv3d, mouse_co, context, obj=None, hit_face_
         adjacent_faces.update(v.link_faces)
     verts = {v for f in adjacent_faces for v in f.verts}
     edges = {e for f in adjacent_faces for e in f.edges}
-    return verts, edges, adjacent_faces, hit_location
+    return verts, edges, adjacent_faces, hit_location, hit_face
+
+
+def _nearest_index(coords, mw, region, rv3d, mouse_co):
+    """Index and pixel distance of the local-space point nearest the mouse.
+
+    Vectorized location_3d_to_region_2d, for searching whole meshes."""
+    if not len(coords):
+        return -1, float('inf')
+    matrix = np.array(rv3d.perspective_matrix @ mw, dtype=np.float64)
+    prj = coords @ matrix[[0, 1, 3], :3].T + matrix[[0, 1, 3], 3]
+    in_front = prj[:, 2] > 0.0
+    w = np.where(in_front, prj[:, 2], 1.0)
+    x = region.width / 2 * (1.0 + prj[:, 0] / w) - mouse_co[0]
+    y = region.height / 2 * (1.0 + prj[:, 1] / w) - mouse_co[1]
+    dist = np.where(in_front, np.hypot(x, y), np.inf)
+    index = int(dist.argmin())
+    return index, float(dist[index])
 
 
 def _pick_nearest(bm, mw, region, rv3d, mouse_co, context, obj=None, hit_face_index=None):
     """Return (nearest_vert, nearest_edge, nearest_face, hit_location) as
     (elem, world_co, screen_dist) triples, or None on a miss. Any of the three
-    may be (None, None, inf) when that element type has no candidates."""
+    may be (None, None, inf) when that element type has no candidates.
+
+    Outside of x-ray only elements that can actually be seen are returned."""
     cands = _candidate_elements(bm, region, rv3d, mouse_co, context, obj, hit_face_index)
     if cands is None:
         return None
-    verts, edges, faces, hit_location = cands
+    verts, edges, faces, hit_location, hit_face = cands
+
+    if isinstance(verts, bmesh.types.BMVertSeq):  # x-ray: too many candidates to loop over per hover
+        result = []
+        for seq, coords in zip((bm.verts, bm.edges, bm.faces),
+                               PickPreview.element_positions(bm, obj)):
+            i, d = _nearest_index(coords, mw, region, rv3d, mouse_co)
+            if d == float('inf'):
+                result.append((None, None, d))
+                continue
+            seq.ensure_lookup_table()
+            result.append((seq[i], mw @ Vector(coords[i]), d))
+        return (*result, None)
+
     dist = _screen_dist_fn(region, rv3d, mouse_co)
+    editing = context.mode == 'EDIT_MESH'
+    visible = None
+    if not _is_xray(context.space_data):
+        bm.faces.index_update()
+        visible = _occlusion_test(_surface_caster(context), obj or context.active_object,
+                                  region, rv3d, mouse_co)
 
-    best_v = best_e = best_f = (None, None, float('inf'))
-    for v in verts:
-        co = mw @ v.co
-        d = dist(co)
-        if d < best_v[2]:
-            best_v = (v, co, d)
-    for e in edges:
-        co = mw @ ((e.verts[0].co + e.verts[1].co) / 2)
-        d = dist(co)
-        if d < best_e[2]:
-            best_e = (e, co, d)
-    for f in faces:
-        co = mw @ f.calc_center_median()
-        d = dist(co)
-        if d < best_f[2]:
-            best_f = (f, co, d)
-
-    return best_v, best_e, best_f, hit_location
-
-
-def _find_best_element(bm, mw, region, rv3d, mouse_co, context, obj=None, hit_face_index=None):
-    """Nearest element of any type. Returns (best_elem, best_cursor, best_dist)."""
-    picked = _pick_nearest(bm, mw, region, rv3d, mouse_co, context, obj, hit_face_index)
-    if picked is None:
+    def nearest(elems, local_co, faces_of):
+        found = []
+        for elem in elems:
+            if editing and elem.hide:
+                continue
+            co = mw @ local_co(elem)
+            d = dist(co)
+            if d < float('inf'):
+                found.append((elem, co, d))
+        found.sort(key=lambda t: t[2])
+        for entry in found:
+            # The face under the mouse is in view even if its center isn't
+            if (visible is None or entry[0] == hit_face
+                    or visible(entry[1], {f.index for f in faces_of(entry[0])})):
+                return entry
         return None, None, float('inf')
-    best_v, best_e, best_f, _ = picked
-    # Ties favour the more specific element: vert, then edge, then face
-    elem, co, dist = min((best_v, best_e, best_f), key=lambda t: t[2])
-    return elem, co, dist
+
+    return (
+        nearest(verts, lambda v: v.co, lambda v: v.link_faces),
+        nearest(edges, lambda e: (e.verts[0].co + e.verts[1].co) / 2, lambda e: e.link_faces),
+        nearest(faces, lambda f: f.calc_center_median(), lambda f: (f,)),
+        hit_location,
+    )
 
 
 def _gather_click_data(bm, mw, region, rv3d, mouse_co, context, obj=None,
@@ -227,11 +460,13 @@ def _gather_click_data(bm, mw, region, rv3d, mouse_co, context, obj=None,
         'n_edge', 'd_edge', 'n_vert', 'e_vert_near', 'n_surface',
     )}
     data.update(idx_vert=-1, idx_edge=-1, idx_face=-1, avail='')
+    data['shapes'] = shapes = {}  # kind -> world coords, for the hover preview
 
     if v_elem is not None:
         data['avail'] += 'V'
         data['pos_vert'] = v_co
         data['idx_vert'] = v_elem.index
+        shapes['VERT'] = [v_co]
         data['n_vert'] = (normal_matrix @ v_elem.normal).normalized()
         e = nearest_edge(v_elem.link_edges)
         data['e_vert_near'] = edge_dir(e) if e else None
@@ -240,6 +475,7 @@ def _gather_click_data(bm, mw, region, rv3d, mouse_co, context, obj=None,
         data['avail'] += 'E'
         data['pos_edge'] = e_co
         data['idx_edge'] = e_elem.index
+        shapes['EDGE'] = [mw @ v.co for v in e_elem.verts]
         data['d_edge'] = edge_dir(e_elem)
         if e_elem.link_faces:
             raw = Vector(_ZERO)
@@ -253,6 +489,7 @@ def _gather_click_data(bm, mw, region, rv3d, mouse_co, context, obj=None,
         data['avail'] += 'F'
         data['pos_face'] = f_co
         data['idx_face'] = f_elem.index
+        shapes['FACE'] = [mw @ v.co for v in f_elem.verts]
         data['n_face'] = (normal_matrix @ f_elem.normal).normalized()
         e = nearest_edge(f_elem.edges)
         data['e_face_near'] = edge_dir(e) if e else None
@@ -269,30 +506,87 @@ def _gather_click_data(bm, mw, region, rv3d, mouse_co, context, obj=None,
                   (e_dist, 'EDGE', e_co, data['idx_edge']),
                   (f_dist, 'FACE', f_co, data['idx_face'])),
                  key=lambda t: t[0])
+    data['auto_dist'] = winner[0]
     data['auto_kind'] = winner[1]
     data['pos_auto'] = winner[2]
     data['auto_index'] = winner[3]
     return data
 
 
+def _evaluated_bmesh(context, obj):
+    """New BMesh of the object's evaluated mesh."""
+    eval_obj = obj.evaluated_get(context.evaluated_depsgraph_get())
+    bm = bmesh.new()
+    bm.from_mesh(eval_obj.to_mesh())
+    eval_obj.to_mesh_clear()
+    bm.normal_update()
+    return bm
+
+
 def _gather_object_mode(context, hit_obj, face_index, hit_location, hit_normal,
                         region, rv3d, mouse_co):
     """Click data for an object-mode hit, read off the evaluated mesh."""
-    depsgraph = context.evaluated_depsgraph_get()
-    eval_obj = hit_obj.evaluated_get(depsgraph)
-    temp_mesh = eval_obj.to_mesh()
-    bm = bmesh.new()
-    bm.from_mesh(temp_mesh)
-    bm.normal_update()
-
-    data = _gather_click_data(
-        bm, hit_obj.matrix_world, region, rv3d, mouse_co, context,
+    bm = PickPreview.cached_bmesh(hit_obj, lambda: _evaluated_bmesh(context, hit_obj))
+    return _gather_click_data(
+        bm, hit_obj.matrix_world, region, rv3d, mouse_co, context, obj=hit_obj,
         hit_face_index=face_index, hit_location=hit_location, hit_normal=hit_normal,
     )
 
-    bm.free()
-    eval_obj.to_mesh_clear()
-    return data
+
+def _pick_at(context, region, rv3d, mouse_co, alt):
+    """What a click at mouse_co would land on: (click data, object), or None.
+
+    Shared by hover and click so the preview always matches the result. Alt
+    widens the search to unselected objects, or in Edit Mode to every object
+    being edited.
+    """
+    if context.mode == 'OBJECT':
+        ray_origin = region_2d_to_origin_3d(region, rv3d, mouse_co)
+        ray_direction = region_2d_to_vector_3d(region, rv3d, mouse_co)
+        result, location, normal, face_index, hit_obj, _ = _visible_ray_cast(
+            context, ray_origin, ray_direction
+        )
+        if not result:
+            return None
+        obj = hit_obj.original
+        if not alt and obj not in set(context.selected_objects):
+            return None
+        data = _gather_object_mode(context, obj, face_index, location, normal,
+                                   region, rv3d, mouse_co)
+        if data is None:
+            return None
+        # Indices belong to the evaluated mesh, which has no editable
+        # elements to make active
+        for key in ('idx_vert', 'idx_edge', 'idx_face', 'auto_index'):
+            data[key] = -1
+        return data, obj
+
+    if context.mode == 'EDIT_MESH':
+        best = None
+        for obj in (context.objects_in_mode if alt else [context.active_object]):
+            if obj is None or obj.type != 'MESH':
+                continue
+            data = _gather_click_data(bmesh.from_edit_mesh(obj.data), obj.matrix_world,
+                                      region, rv3d, mouse_co, context, obj=obj)
+            if data is not None and (best is None
+                                     or data['auto_dist'] < best[0]['auto_dist']):
+                best = data, obj
+        return best
+
+    return None
+
+
+def _make_active(obj, kind, index):
+    """Make an element of an Edit Mode object the active one."""
+    bm = bmesh.from_edit_mesh(obj.data)
+    seq = {'VERT': bm.verts, 'EDGE': bm.edges, 'FACE': bm.faces}.get(kind)
+    if seq is None:
+        return
+    seq.ensure_lookup_table()
+    if 0 <= index < len(seq):
+        bm.select_history.clear()
+        bm.select_history.add(seq[index])
+        bmesh.update_edit_mesh(obj.data)
 
 
 def _world_anchored_tangent(normal):
@@ -303,34 +597,145 @@ def _world_anchored_tangent(normal):
     return (up - normal * normal.dot(up)).normalized()
 
 
-def _snap_object_mode(context, hit_obj, face_index, region, rv3d, mouse_co):
-    """Nearest vert/edge-mid/face-center on hit_obj at the given face, or None."""
-    depsgraph = context.evaluated_depsgraph_get()
-    eval_obj = hit_obj.evaluated_get(depsgraph)
-    temp_mesh = eval_obj.to_mesh()
-    bm = bmesh.new()
-    bm.from_mesh(temp_mesh)
-    bm.normal_update()
-
-    _, snap_pos, _ = _find_best_element(
-        bm, hit_obj.matrix_world, region, rv3d, mouse_co, context,
-        hit_face_index=face_index,
-    )
-
-    bm.free()
-    eval_obj.to_mesh_clear()
-    return snap_pos
-
-
 # ---------------------------------------------------------------------------
 # Operators
 # ---------------------------------------------------------------------------
 
-class MONDO_OT_set_transform_align(bpy.types.Operator):
+_KIND_NAMES = {'VERT': "Vertex", 'EDGE': "Edge", 'FACE': "Face", 'SURFACE': "Surface"}
+
+
+def _element_label(kind, index):
+    return _KIND_NAMES[kind] + (f" {index}" if index >= 0 else "")
+
+
+class _PickTool:
+    """Arm / hover / click lifecycle shared by the click-an-element tools.
+
+    Subclasses set _tag and implement _hover(context, data, obj), returning the
+    preview fields specific to them (None to show nothing), and
+    _apply(context, data, obj), returning the operator result.
+    """
+
+    def _can_arm(self, context):
+        """Last check before arming; report why when returning False."""
+        return True
+
+    def _usable(self, context):
+        """Whether the tool still works in the current mode."""
+        return True
+
+    def _miss(self, context):
+        """Modal result for a click that lands on nothing."""
+        return {'PASS_THROUGH'} if _is_xray(context.space_data) else {'RUNNING_MODAL'}
+
+    def _finished(self, context):
+        """Called once the click is over and the tool has disarmed."""
+
+    def invoke(self, context, event):
+        if context.area.type != 'VIEW_3D':
+            self.report({'ERROR'}, "Must be run from a 3D Viewport")
+            return {'CANCELLED'}
+
+        # Toggle off if already running
+        if context.window_manager.mondo_interactive_running == self._tag:
+            _disarm_tool(context)
+            return {'CANCELLED'}
+
+        if not self._can_arm(context):
+            return {'CANCELLED'}
+
+        self.region = context.region
+        self.rv3d = context.space_data.region_3d
+        self._finish = None
+        _arm_tool(context, self._tag)
+        PickPreview.start(self.region)
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
+    def _capture_view(self, mouse_co):
+        pass
+
+    def _update_preview(self, context, event):
+        if not (_event_in_region(self.region, event) and self._usable(context)):
+            PickPreview.hide()
+            return
+        alt = event.alt
+        if event.type in {'LEFT_ALT', 'RIGHT_ALT'}:
+            alt = event.value == 'PRESS'
+
+        mouse_co = (event.mouse_region_x, event.mouse_region_y)
+        picked = _pick_at(context, self.region, self.rv3d, mouse_co, alt)
+        preview = None
+        if picked is not None:
+            self._capture_view(mouse_co)
+            preview = self._hover(context, *picked)
+        if preview is None:
+            PickPreview.hide()
+            return
+        PickPreview.show(mouse_co=mouse_co, mode=context.mode,
+                         xray=_is_xray(context.space_data), **preview)
+
+    def modal(self, context, event):
+        # Exit cleanly if state was cleared externally (e.g. mode change, other
+        # tool); the new owner keeps the saved gizmo state
+        if context.window_manager.mondo_interactive_running != self._tag:
+            return {'CANCELLED'}
+
+        # Swallow the release of the click we handled so click/release
+        # keymaps (selection, gizmos) never see any part of it
+        if self._finish is not None:
+            if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+                _disarm_tool(context)
+                self._finished(context)
+                return self._finish
+
+        elif event.type in {'MOUSEMOVE', 'LEFT_ALT', 'RIGHT_ALT'}:
+            self._update_preview(context, event)
+            return {'PASS_THROUGH'}
+
+        elif PickPreview.shown_mode() not in {None, context.mode}:
+            PickPreview.hide()  # e.g. Tab was pressed without moving the mouse
+
+        if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
+            # Clicks outside the armed viewport (sidebar, other editors)
+            # behave normally so UI stays usable while armed
+            if not _event_in_region(self.region, event):
+                return {'PASS_THROUGH'}
+
+            if not self._usable(context):
+                _disarm_tool(context)
+                return {'CANCELLED'}
+
+            mouse_co = (event.mouse_region_x, event.mouse_region_y)
+            PickPreview.drop_caches()  # the real pick always reads live data
+            picked = _pick_at(context, self.region, self.rv3d, mouse_co, event.alt)
+            if picked is None:
+                return self._miss(context)
+
+            self._capture_view(mouse_co)
+            PickPreview.stop()
+            if 'CANCELLED' in self._apply(context, *picked):
+                _disarm_tool(context)
+                return {'CANCELLED'}
+
+            # Defer FINISHED until the matching release is swallowed
+            self._finish = {'FINISHED'}
+            return {'RUNNING_MODAL'}
+
+        elif event.type in {'RIGHTMOUSE', 'ESC'}:
+            _disarm_tool(context)
+            return {'CANCELLED'}
+
+        return {'PASS_THROUGH'}
+
+
+class MONDO_OT_set_transform_align(_PickTool, bpy.types.Operator):
     """Click to place 3D cursor and align transform orientation to the surface"""
     bl_idname  = "mesh.set_transform_align"
     bl_label   = "Set + Align Transform"
     bl_options = {'REGISTER', 'UNDO'}
+
+    _tag = 'align'
 
     snap_to: bpy.props.EnumProperty(
         name="Snap To",
@@ -523,15 +928,7 @@ class MONDO_OT_set_transform_align(bpy.types.Operator):
         if self.is_edit and active_index >= 0:
             obj = bpy.data.objects.get(self.obj_name)
             if obj is not None and obj.mode == 'EDIT':
-                bm = bmesh.from_edit_mesh(obj.data)
-                seq = {'VERT': bm.verts, 'EDGE': bm.edges,
-                       'FACE': bm.faces}.get(active_kind)
-                if seq is not None:
-                    seq.ensure_lookup_table()
-                    if active_index < len(seq):
-                        bm.select_history.clear()
-                        bm.select_history.add(seq[active_index])
-                        bmesh.update_edit_mesh(obj.data)
+                _make_active(obj, active_kind, active_index)
 
         context.scene.cursor.location = position
         context.scene.cursor.rotation_mode = 'QUATERNION'
@@ -540,222 +937,74 @@ class MONDO_OT_set_transform_align(bpy.types.Operator):
         context.scene.tool_settings.transform_pivot_point = 'CURSOR'
         return {'FINISHED'}
 
-    def invoke(self, context, event):
-        if context.area.type != 'VIEW_3D':
-            self.report({'ERROR'}, "Must be run from a 3D Viewport")
-            return {'CANCELLED'}
+    def _capture_view(self, mouse_co):
+        # The view can be orbited before F9 is pressed, so the view-relative
+        # options resolve against the view as it was at click time
+        self.view_dir = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
+        self.view_up = self.rv3d.view_rotation @ Vector((0.0, 1.0, 0.0))
 
-        # Toggle off if already running
-        if context.window_manager.mondo_interactive_running == 'align':
-            _disarm_tool(context)
-            return {'CANCELLED'}
+    def _finished(self, context):
+        _ensure_gizmo_visible(context)
 
-        self.region = context.region
-        self.rv3d = context.space_data.region_3d
-        self._finish = None
-        _arm_tool(context, 'align')
-        context.window_manager.modal_handler_add(self)
-        return {'RUNNING_MODAL'}
+    def _hover(self, context, data, obj):
+        # Goes through the same properties and methods as the click, so the
+        # preview also honours options kept from the last use
+        self.store(data)
+        position, snap_kind, snap_index = self._snap_target()
+        align_kind = self._frame_source()[0]
+        shapes = data['shapes']
 
-    def modal(self, context, event):
-        # Exit cleanly if state was cleared externally (e.g. mode change, other
-        # tool); the new owner keeps the saved gizmo state
-        if context.window_manager.mondo_interactive_running != 'align':
-            return {'CANCELLED'}
+        on_surface = self.snap_to == 'SURFACE' and 'S' in self.avail
+        label = _element_label('SURFACE' if on_surface else snap_kind,
+                               -1 if on_surface else snap_index)
+        align_shape = None
+        if align_kind != snap_kind and align_kind in shapes:
+            align_shape = (align_kind, shapes[align_kind])
+        align_index = {'VERT': self.idx_vert, 'EDGE': self.idx_edge,
+                       'FACE': self.idx_face}.get(align_kind, -1)
+        return {
+            'position': position,
+            'snap_shape': (snap_kind, shapes[snap_kind]),
+            'align_shape': align_shape,
+            'rotation': self._build_rotation(),
+            'label': f"{label}  |  Align: {_element_label(align_kind, align_index)}",
+        }
 
-        # Swallow the release of the click we handled so click/release
-        # keymaps (selection, gizmos) never see any part of it
-        if (self._finish is not None and event.type == 'LEFTMOUSE'
-                and event.value == 'RELEASE'):
-            _disarm_tool(context)
-            _ensure_gizmo_visible(context)
-            return self._finish
-
-        if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
-            # Clicks outside the armed viewport (sidebar, other editors)
-            # behave normally so UI stays usable while armed
-            if not _event_in_region(self.region, event):
-                return {'PASS_THROUGH'}
-
-            mouse_co = (event.mouse_region_x, event.mouse_region_y)
-            xray = context.space_data.shading.show_xray
-            miss = {'PASS_THROUGH'} if xray else {'RUNNING_MODAL'}
-
-            # The view can be orbited before F9 is pressed, so the view-relative
-            # options resolve against the view as it was at click time
-            self.view_dir = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
-            self.view_up = self.rv3d.view_rotation @ Vector((0.0, 1.0, 0.0))
-
-            if context.mode == 'OBJECT':
-                ray_origin = region_2d_to_origin_3d(self.region, self.rv3d, mouse_co)
-                ray_direction = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
-                result, location, normal, face_index, hit_obj, _ = _visible_ray_cast(
-                    context, ray_origin, ray_direction
-                )
-                if not result:
-                    return miss
-                if not event.alt and hit_obj.original not in set(context.selected_objects):
-                    return miss
-                data = _gather_object_mode(
-                    context, hit_obj.original, face_index, location, normal,
-                    self.region, self.rv3d, mouse_co,
-                )
-                if data is None:
-                    return miss
-                self.store(data)
-                # Indices belong to the evaluated mesh, which has no editable
-                # elements to make active
-                self.idx_vert = self.idx_edge = self.idx_face = -1
-                self.auto_index = -1
-                self.is_edit = False
-                self.obj_name = ""
-                self.execute(context)
-
-            elif context.mode == 'EDIT_MESH':
-                # Alt: search across all objects currently in edit mode
-                objects_to_search = list(context.objects_in_mode) if event.alt else [context.active_object]
-
-                best_dist = float('inf')
-                best_data = None
-                best_obj = None
-
-                for ob in objects_to_search:
-                    if ob is None or ob.type != 'MESH':
-                        continue
-                    bm = bmesh.from_edit_mesh(ob.data)
-                    elem, _, dist = _find_best_element(
-                        bm, ob.matrix_world, self.region, self.rv3d, mouse_co, context, obj=ob
-                    )
-                    if elem is None or dist >= best_dist:
-                        continue
-                    data = _gather_click_data(
-                        bm, ob.matrix_world, self.region, self.rv3d, mouse_co, context, obj=ob
-                    )
-                    if data is not None:
-                        best_dist, best_data, best_obj = dist, data, ob
-
-                if best_data is None:
-                    return miss
-
-                self.store(best_data)
-                self.obj_name = best_obj.name
-                self.is_edit = True
-                self.execute(context)
-
-            # Defer FINISHED until the matching release is swallowed
-            self._finish = {'FINISHED'}
-            return {'RUNNING_MODAL'}
-
-        elif event.type in {'RIGHTMOUSE', 'ESC'}:
-            _disarm_tool(context)
-            return {'CANCELLED'}
-
-        return {'PASS_THROUGH'}
+    def _apply(self, context, data, obj):
+        self.store(data)
+        self.is_edit = context.mode == 'EDIT_MESH'
+        self.obj_name = obj.name if self.is_edit else ""
+        return self.execute(context)
 
 
-class MONDO_OT_set_transform_no_align(bpy.types.Operator):
+class MONDO_OT_set_transform_no_align(_PickTool, bpy.types.Operator):
     """Click to place 3D cursor without changing transform orientation"""
     bl_idname  = "mesh.set_transform_no_align"
     bl_label   = "Set Transform"
     bl_options = {'REGISTER', 'UNDO'}
 
-    def invoke(self, context, event):
-        if context.area.type != 'VIEW_3D':
-            self.report({'ERROR'}, "Must be run from a 3D Viewport")
-            return {'CANCELLED'}
+    _tag = 'no_align'
 
-        # Toggle off if already running
-        if context.window_manager.mondo_interactive_running == 'no_align':
-            _disarm_tool(context)
-            return {'CANCELLED'}
+    def _finished(self, context):
+        _ensure_gizmo_visible(context)
 
-        self.region = context.region
-        self.rv3d = context.space_data.region_3d
-        self._finish = None
-        _arm_tool(context, 'no_align')
-        context.window_manager.modal_handler_add(self)
-        return {'RUNNING_MODAL'}
+    def _hover(self, context, data, obj):
+        kind = data['auto_kind']
+        return {
+            'position': data['pos_auto'],
+            'snap_shape': (kind, data['shapes'][kind]),
+            'align_shape': None,
+            'rotation': None,
+            'label': _element_label(kind, data['auto_index']),
+        }
 
-    def modal(self, context, event):
-        # Exit cleanly if state was cleared externally (e.g. mode change, other
-        # tool); the new owner keeps the saved gizmo state
-        if context.window_manager.mondo_interactive_running != 'no_align':
-            return {'CANCELLED'}
-
-        # Swallow the release of the click we handled so click/release
-        # keymaps (selection, gizmos) never see any part of it
-        if (self._finish is not None and event.type == 'LEFTMOUSE'
-                and event.value == 'RELEASE'):
-            _disarm_tool(context)
-            _ensure_gizmo_visible(context)
-            return self._finish
-
-        if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
-            # Clicks outside the armed viewport (sidebar, other editors)
-            # behave normally so UI stays usable while armed
-            if not _event_in_region(self.region, event):
-                return {'PASS_THROUGH'}
-
-            mouse_co = (event.mouse_region_x, event.mouse_region_y)
-            xray = context.space_data.shading.show_xray
-            miss = {'PASS_THROUGH'} if xray else {'RUNNING_MODAL'}
-
-            if context.mode == 'OBJECT':
-                ray_origin = region_2d_to_origin_3d(self.region, self.rv3d, mouse_co)
-                ray_direction = region_2d_to_vector_3d(self.region, self.rv3d, mouse_co)
-                result, location, normal, face_index, hit_obj, _ = _visible_ray_cast(
-                    context, ray_origin, ray_direction
-                )
-                if not result:
-                    return miss
-                if not event.alt and hit_obj.original not in set(context.selected_objects):
-                    return miss
-                snap_pos = _snap_object_mode(
-                    context, hit_obj.original, face_index, self.region, self.rv3d, mouse_co
-                )
-                context.scene.cursor.location = snap_pos if snap_pos is not None else location
-                context.scene.transform_orientation_slots[0].type = 'LOCAL'
-                context.scene.tool_settings.transform_pivot_point = 'CURSOR'
-
-            elif context.mode == 'EDIT_MESH':
-                # Alt: search across all objects currently in edit mode
-                objects_to_search = list(context.objects_in_mode) if event.alt else [context.active_object]
-
-                best_dist = float('inf')
-                best_elem = None
-                best_cursor = None
-                best_obj = None
-
-                for ob in objects_to_search:
-                    if ob is None or ob.type != 'MESH':
-                        continue
-                    bm = bmesh.from_edit_mesh(ob.data)
-                    elem, cursor, dist = _find_best_element(
-                        bm, ob.matrix_world, self.region, self.rv3d, mouse_co, context, obj=ob
-                    )
-                    if elem is not None and dist < best_dist:
-                        best_dist, best_elem, best_cursor, best_obj = dist, elem, cursor, ob
-
-                if best_elem is None:
-                    return miss
-
-                bm = bmesh.from_edit_mesh(best_obj.data)
-                bm.select_history.clear()
-                bm.select_history.add(best_elem)
-                context.scene.cursor.location = best_cursor
-                bmesh.update_edit_mesh(best_obj.data)
-                context.scene.transform_orientation_slots[0].type = 'LOCAL'
-                context.scene.tool_settings.transform_pivot_point = 'CURSOR'
-
-            # Defer FINISHED until the matching release is swallowed
-            self._finish = {'FINISHED'}
-            return {'RUNNING_MODAL'}
-
-        elif event.type in {'RIGHTMOUSE', 'ESC'}:
-            _disarm_tool(context)
-            return {'CANCELLED'}
-
-        return {'PASS_THROUGH'}
+    def _apply(self, context, data, obj):
+        if context.mode == 'EDIT_MESH':
+            _make_active(obj, data['auto_kind'], data['auto_index'])
+        context.scene.cursor.location = data['pos_auto']
+        context.scene.transform_orientation_slots[0].type = 'LOCAL'
+        context.scene.tool_settings.transform_pivot_point = 'CURSOR'
+        return {'FINISHED'}
 
 
 # ---------------------------------------------------------------------------
@@ -772,6 +1021,7 @@ def register():
 
 
 def unregister():
+    PickPreview.stop()
     for cls in reversed(_classes):
         bpy.utils.unregister_class(cls)
     del bpy.types.WindowManager.mondo_interactive_running
