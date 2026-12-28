@@ -1,4 +1,4 @@
-"""Modo-style Mesh Cleanup: one button, with a popover of per-operation toggles.
+"""Modo-style Mesh Cleanup: one button, with a toggle for each operation.
 
 Modo's dialog has two more options with nothing to act on in Blender: One Point
 Polygons (those are just floating vertices here) and Disco Weight Values
@@ -312,7 +312,7 @@ def _clean(bm, in_scope, options, counts):
 # ---------------------------------------------------------------------------
 
 class MONDO_PG_mesh_cleanup(_CleanupOptions, bpy.types.PropertyGroup):
-    """The popover's settings, saved with the scene"""
+    """The panel's settings, saved with the scene"""
 
 
 class MONDO_OT_mesh_cleanup(_CleanupOptions, bpy.types.Operator):
@@ -370,40 +370,35 @@ class MONDO_OT_mesh_cleanup(_CleanupOptions, bpy.types.Operator):
         return {'FINISHED'}
 
 
-class MONDO_PT_mesh_cleanup(bpy.types.Panel):
-    """Choose what Mesh Cleanup does"""
-    bl_label = "Mesh Cleanup Options"
-    bl_idname = "MONDO_PT_mesh_cleanup"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'HEADER'
-    bl_options = {'INSTANCED'}  # only ever opened as a popover
-    bl_ui_units_x = 13
-
-    def draw(self, context):
-        self.layout.label(text="Mesh Cleanup")
-        _draw_options(self.layout, context.scene.mondo_mesh_cleanup)
-
-
 def draw_button(layout, context):
-    """The cleanup button with its options popover beside it."""
+    """The cleanup button, with a toggle beside it for the options below."""
     row = layout.row(align=True)
     op = row.operator(MONDO_OT_mesh_cleanup.bl_idname, icon='BRUSH_DATA')
     settings = context.scene.mondo_mesh_cleanup
     for name in _OPTION_NAMES:
         setattr(op, name, getattr(settings, name))
-    row.popover(panel=MONDO_PT_mesh_cleanup.bl_idname, text="", icon='PREFERENCES')
+    wm = context.window_manager
+    row.prop(wm, "mondo_show_cleanup_options", text="", icon='PREFERENCES', toggle=True)
+    if wm.mondo_show_cleanup_options:
+        _draw_options(layout.box().column(), settings)
 
 
-_classes = (MONDO_PG_mesh_cleanup, MONDO_OT_mesh_cleanup, MONDO_PT_mesh_cleanup)
+_classes = (MONDO_PG_mesh_cleanup, MONDO_OT_mesh_cleanup)
 
 
 def register():
     for cls in _classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.mondo_mesh_cleanup = bpy.props.PointerProperty(type=MONDO_PG_mesh_cleanup)
+    # Not with the settings, where showing them would be an undo step
+    bpy.types.WindowManager.mondo_show_cleanup_options = bpy.props.BoolProperty(
+        name="Mesh Cleanup Options", description="Show the options below the button",
+        default=False
+    )
 
 
 def unregister():
+    del bpy.types.WindowManager.mondo_show_cleanup_options
     del bpy.types.Scene.mondo_mesh_cleanup
     for cls in reversed(_classes):
         bpy.utils.unregister_class(cls)

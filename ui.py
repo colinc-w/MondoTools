@@ -4,6 +4,8 @@ import os
 import sys
 from . import utilities
 from . import FaceWeightedNormals
+from . import LinearFalloff
+from . import RadialFalloff
 from . import MeshCleanup
 from .utilities import set_origin, set_origin_to_selection
 
@@ -133,6 +135,8 @@ class MONDO_PT_main_panel(bpy.types.Panel):
             row = col.row(align=True)
             row.operator("mesh.mondo_reflect", text="Reflect", icon='MOD_MIRROR',
                          depress=(wm.mondo_interactive_running == 'reflect'))
+            LinearFalloff.draw_button(col, context)
+            RadialFalloff.draw_button(col, context)
             MeshCleanup.draw_button(col, context)
 
             col.separator(factor=1.5)

@@ -451,6 +451,9 @@ class MONDO_OT_reflect(_PickTool, bpy.types.Operator):
         self.report({'WARNING'}, "Select the geometry to reflect first")
         return False
 
+    def _result(self):
+        return {'FINISHED'}
+
     def _usable(self, context):
         return context.mode == 'EDIT_MESH'
 

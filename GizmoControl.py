@@ -1,6 +1,6 @@
 import bpy
 
-from .TransformTools import _disarm_tool
+from .TransformTools import _disarm_tool, placement_result
 
 
 def _apply_circle_select_size(context):
@@ -92,7 +92,7 @@ class MONDO_OT_drop_transform(bpy.types.Operator):
 
         if self.switch_tool:
             _activate_tool(context, "builtin.select_circle")
-        return {'FINISHED'}
+        return placement_result()
 
 
 class MONDO_OT_mode_switch(bpy.types.Operator):

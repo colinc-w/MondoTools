@@ -19,6 +19,17 @@ _gizmo_state = None
 
 _ZERO = (0.0, 0.0, 0.0)
 
+# True while a falloff tool is running. The placement tools then work inside it,
+# as part of its single undo step.
+falloff_running = False
+
+
+def placement_result():
+    """What a placement operator that has done its job should return."""
+    # Without FINISHED there's no undo step of its own, which would otherwise
+    # record the half-finished falloff
+    return {'CANCELLED'} if falloff_running else {'FINISHED'}
+
 
 def _arm_tool(context, tag):
     global _gizmo_state
@@ -628,6 +639,10 @@ class _PickTool:
         """Modal result for a click that lands on nothing."""
         return {'PASS_THROUGH'} if _is_xray(context.space_data) else {'RUNNING_MODAL'}
 
+    def _result(self):
+        """Operator result for a click that did its job."""
+        return placement_result()
+
     def _finished(self, context):
         """Called once the click is over and the tool has disarmed."""
 
@@ -687,7 +702,7 @@ class _PickTool:
             if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
                 _disarm_tool(context)
                 self._finished(context)
-                return self._finish
+                return self._result()
 
         elif event.type in {'MOUSEMOVE', 'LEFT_ALT', 'RIGHT_ALT'}:
             self._update_preview(context, event)

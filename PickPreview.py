@@ -27,6 +27,9 @@ AXIS_PIXELS = 60.0
 
 _draw_handles = []
 _region_ptr = 0   # region the tool is armed in; other viewports stay clean
+# (draw_3d, draw_2d) of a tool that other pick tools can run on top of, called as
+# func(region, rv3d, scale). Survives start()/stop(); its owner clears it.
+background = None
 _preview = None   # dict passed to show(), or None when nothing is hovered
 _bmesh_cache = None      # (object name, BMesh of its evaluated mesh)
 _positions_cache = {}    # object name -> (element counts, position arrays)
@@ -80,6 +83,9 @@ def show(**preview):
 
     plane        - the four world-space corners of a mirror plane
     ghost        - (Ghost, matrix) to draw transformed by the matrix
+
+    A tool that draws itself through the background passes only label, mouse_co
+    and mode.
     """
     global _preview
     _preview = preview
@@ -123,7 +129,9 @@ def _on_scene_change(*_args):
 
 
 def _on_load_pre(*_args):
+    global background
     # The modal operator dies with the old file, so nothing else cleans up
+    background = None
     stop()
 
 
@@ -264,6 +272,26 @@ def _outline(coords):
     return [co for pair in zip(coords, coords[1:] + coords[:1]) for co in pair]
 
 
+def _draw_text(region, text, position, scale):
+    """Text with a shadow, kept inside the viewport."""
+    font = 0
+    blf.size(font, 12.0 * scale)
+    x = max(0.0, min(position[0], region.width - blf.dimensions(font, text)[0] - 10.0 * scale))
+    blf.enable(font, blf.SHADOW)
+    blf.shadow(font, 3, 0.0, 0.0, 0.0, 1.0)
+    blf.shadow_offset(font, 1, -1)
+    blf.color(font, 1.0, 1.0, 1.0, 1.0)
+    blf.position(font, x, position[1], 0.0)
+    blf.draw(font, text)
+    blf.disable(font, blf.SHADOW)
+
+
+def _draw_label(region, scale):
+    """The preview's label, next to the mouse."""
+    _draw_text(region, _preview['label'],
+               Vector(_preview['mouse_co']) + Vector((18.0, -26.0)) * scale, scale)
+
+
 def _draw_shape(region, shape, color, scale, strength):
     kind, coords = shape
     if kind == 'EDGE':
@@ -296,7 +324,8 @@ def _world_per_pixel(region, rv3d, position):
 def _active_region():
     """The region to draw in, or None if this redraw isn't for us."""
     region = bpy.context.region
-    if _preview is None or region is None or region.as_pointer() != _region_ptr:
+    if (_preview is None and background is None or region is None
+            or region.as_pointer() != _region_ptr):
         return None
     return region
 
@@ -313,6 +342,13 @@ def _draw_3d():
     # lying flat on the picked face would flicker against its highlight
     depth_mask = gpu.state.depth_mask_get()
     gpu.state.depth_mask_set(False)
+    if background is not None:
+        background[0](region, rv3d, scale)
+    if _preview is None or 'snap_shape' not in _preview:
+        gpu.state.depth_mask_set(depth_mask)
+        gpu.state.blend_set('NONE')
+        return
+
     nudge = _toward_viewer(rv3d)
     plane, ghost = _preview.get('plane'), _preview.get('ghost')
 
@@ -368,6 +404,14 @@ def _draw_2d():
             _draw_dot(center, radius * scale, (*color, 1.0))
 
     gpu.state.blend_set('ALPHA')
+    if background is not None:
+        background[1](region, rv3d, scale)
+    if _preview is None or 'snap_shape' not in _preview:
+        if _preview is not None:
+            _draw_label(region, scale)
+        gpu.state.blend_set('NONE')
+        return
+
     ghost = _preview.get('ghost')
     if ghost is not None:
         for co in ghost[0].verts:
@@ -377,16 +421,5 @@ def _draw_2d():
         dot(align_shape[1][0], 4.0, ALIGN_COLOR)
     dot(_preview['position'], 6.0 if _preview['snap_shape'][0] == 'VERT' else 4.0, SNAP_COLOR)
 
-    font = 0
-    blf.size(font, 12.0 * scale)
-    x, y = Vector(_preview['mouse_co']) + Vector((18.0, -26.0)) * scale
-    # Long labels stay inside the viewport
-    x = max(0.0, min(x, region.width - blf.dimensions(font, _preview['label'])[0] - 10.0 * scale))
-    blf.enable(font, blf.SHADOW)
-    blf.shadow(font, 3, 0.0, 0.0, 0.0, 1.0)
-    blf.shadow_offset(font, 1, -1)
-    blf.color(font, 1.0, 1.0, 1.0, 1.0)
-    blf.position(font, x, y, 0.0)
-    blf.draw(font, _preview['label'])
-    blf.disable(font, blf.SHADOW)
+    _draw_label(region, scale)
     gpu.state.blend_set('NONE')
